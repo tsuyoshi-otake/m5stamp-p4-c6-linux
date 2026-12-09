@@ -261,6 +261,89 @@ apply_country() {
 	fi
 }
 
+# wifi_txpower= in config.txt caps the C6's Wi-Fi transmit power: 8-20 (dBm)
+# or auto, the C6's own 20 dBm (#55).  Without the key the board's default
+# in /etc/board/wifi-txpower applies -- 11 on the Tab5, whose C6 kept being
+# power-on reset at 20 dBm on USB power and ran 7 h without one at 11 --
+# and none (auto) elsewhere.  start() sets it before wpa_supplicant runs:
+# a re-initialised C6 at 20 dBm could die again at its first scan.  The C6
+# forgets the cap when it restarts and may when its Wi-Fi country changes,
+# which a station sees on every association, so the cap is set again once
+# the link is up: by start() after the association or the SoftAP start, and
+# after a later reconnection by bootsyncd, which asks for "apply
+# wifi_txpower".  It reads TXPW_RUN for the value and TXPW_DONE ("ifindex
+# value") for the interface it was set on, and marks TXPW_DONE stale
+# ("- value") when the station link drops.  "Up" is wlan0's operstate,
+# which wpa_supplicant sets once the station is authorized (also for a
+# running SoftAP); the driver never drops carrier.  Never during a 4-way
+# handshake: a C6 command then can outlast the EAPOL window (0015).
+TXPW_RUN=${TXPW_RUN:-/run/wifi-txpower}
+TXPW_DONE=${TXPW_DONE:-/run/wifi-txpower.done}
+TXPW_BOARD=${TXPW_BOARD:-/etc/board/wifi-txpower}
+TXPW_NET=${TXPW_NET:-/sys/class/net/wlan0}
+txpower_board() {
+	TXPW=""
+	[ -r "$TXPW_BOARD" ] && read -r TXPW < "$TXPW_BOARD" 2>/dev/null
+	case "$TXPW" in [8-9]|1[0-9]|20) ;; *) TXPW="" ;; esac
+}
+# TXPW = the cap in dBm from config.txt $1, or "" for auto; $2 = quiet
+# keeps a bad value off the console.
+txpower_want() {
+	tv=""
+	[ -f "$1" ] && tv=$(conf_get wifi_txpower "$1" "$NOSPACE")
+	case "$tv" in
+		'') txpower_board ;;
+		auto) TXPW="" ;;
+		[8-9]|1[0-9]|20) TXPW=$tv ;;
+		*)
+			txpower_board
+			[ "${2:-}" = quiet ] ||
+				net_note "M3-lab: CONFIG ERROR: wifi_txpower=$tv is not 8-20 or auto; using ${TXPW:-auto}" ;;
+	esac
+}
+# $1 = "up" when the caller knows the link is up (start(), also for a
+# SoftAP), "pre" before wpa_supplicant starts (quiet, not recorded; auto
+# changes nothing), else only on an authorized station link; $2 =
+# config.txt.
+txpower_apply() {
+	if [ "$1" = pre ]; then
+		txpower_want "$2" quiet
+		[ -n "$TXPW" ] || return 0
+		iw dev wlan0 set txpower limit "$((TXPW * 100))" 2>/dev/null ||
+			echo "M3-lab: could not set the Wi-Fi TX power limit before the scan ($TXPW dBm)"
+		return 0
+	fi
+	txpower_want "$2"
+	# An empty file says auto.
+	{ [ -n "$TXPW" ] && echo "$TXPW"; } > "$TXPW_RUN" 2>/dev/null || true
+	tl=""
+	[ -f "$TXPW_DONE" ] && read -r _ tl < "$TXPW_DONE" 2>/dev/null
+	if [ -z "$TXPW" ]; then
+		# auto: only a cap set earlier this boot needs undoing.
+		[ -n "$tl" ] || return 0
+		if iw dev wlan0 set txpower auto 2>/dev/null; then
+			rm -f "$TXPW_DONE"
+			net_note "M3-lab: Wi-Fi TX power back to the C6 default"
+		fi
+		return 0
+	fi
+	to=""
+	ti=""
+	read -r to < "$TXPW_NET/operstate" 2>/dev/null
+	read -r ti < "$TXPW_NET/ifindex" 2>/dev/null
+	# Not connected (sta_authorized): bootsyncd asks again once the
+	# station associates.
+	[ "$1" = up ] || [ "$to" = up ] || return 0
+	if iw dev wlan0 set txpower limit "$((TXPW * 100))" 2>/dev/null; then
+		tg=$(iw dev wlan0 info 2>/dev/null | sed -n 's/.*txpower \([0-9]*\).*/\1/p')
+		echo "${ti:--} $TXPW" > "$TXPW_DONE" 2>/dev/null || true
+		net_note "M3-lab: Wi-Fi TX power limit $TXPW dBm (the C6 reports ${tg:-?} dBm)"
+	else
+		net_note "M3-lab: could not set the Wi-Fi TX power limit ($TXPW dBm)"
+	fi
+	return 0
+}
+
 # wifi_ssid= / wifi_psk= in config.txt generate the Wi-Fi config so users do not
 # have to write wpa_supplicant.conf (#25).  wifi_mode=ap makes it a SoftAP,
 # otherwise a station.  Invalid values are reported and ignored.
@@ -668,6 +751,7 @@ start() {
 					ifconfig wlan0 192.168.4.1 netmask 255.255.255.0 up || true
 					rm -rf /var/run/wpa_supplicant* 2>/dev/null || true
 					apply_channel || true
+					txpower_apply pre "$CFG"
 					start_wpa
 					if ap_wait_ready "$((pre_dmesg + 1))"; then
 						ap_up=1
@@ -681,6 +765,7 @@ start() {
 					fi
 				done
 				if [ "$ap_up" -eq 1 ]; then
+					txpower_apply up "$CFG"
 					if command -v udhcpd >/dev/null 2>&1; then
 						mkdir -p /tmp /var/lib/misc
 						touch /run/udhcpd.leases
@@ -706,11 +791,13 @@ start() {
 			iw dev wlan0 set type managed || true
 			ifconfig wlan0 0.0.0.0 up || true
 			rm -rf /var/run/wpa_supplicant* 2>/dev/null || true
+			txpower_apply pre "$CFG"
 			start_wpa
 			j=0
 			while [ "$j" -lt 60 ]; do
 				if sta_authorized; then
 					echo "M3-lab: association complete; configuring IPv4"
+					txpower_apply up "$CFG"
 					if command -v udhcpc >/dev/null 2>&1; then
 						if run_dhcp; then
 							sync_time
@@ -931,6 +1018,14 @@ net_dispatch() {
 			ntp_server)
 				# Read on the next lease's sync_time; nothing to do now.
 				;;
+			wifi_txpower)
+				# A saved change, or bootsyncd after a reconnection
+				# (#55): set the cap on the live link, no restart.
+				tf=/etc/board/config.txt
+				for f in /tmp/config.txt /boot/config.txt; do
+					[ -f "$f" ] && { tf=$f; break; }
+				done
+				txpower_apply live "$tf" ;;
 			channel)
 				# A different SoftAP frequency means rebuilding the AP;
 				# in station mode the key is unused.

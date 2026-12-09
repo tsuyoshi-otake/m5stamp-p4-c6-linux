@@ -260,6 +260,9 @@ hostname=${def_host}
 #wifi_pmf=1
 # Regulatory domain (two-letter country code); unset keeps the world domain.
 #country=JP
+# Wi-Fi transmit power cap in dBm (8-20) or auto (the C6's 20 dBm); unset
+# follows the board (11 on the Tab5, #55).
+#wifi_txpower=11
 # Keys only over SSH; needs an authorized_keys file on this drive.
 #ssh_password_auth=no
 # root SSH login is key-only: put a root_authorized_keys file on this drive

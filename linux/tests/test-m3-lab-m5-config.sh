@@ -120,6 +120,20 @@ out=$(sh "$tool" get channel 2>&1)
 out=$(sh "$tool" get password 2>&1)
 [ "$out" = "set" ] && echo "$out" | grep -qv "oldsecret" &&
 	ok "get masks the password" || bad "get password: $out"
+# wifi_txpower unset shows the board's default (#55): 11 on the Tab5,
+# auto where the image has none.
+mkdir -p "$tmp/etc-board"
+echo 11 > "$tmp/etc-board/wifi-txpower"
+out=$(sh "$tool" get wifi_txpower 2>&1)
+[ "$out" = "11 (board default)" ] && ok "get wifi_txpower shows the board default" ||
+	bad "get wifi_txpower: $out"
+out=$(sh "$tool" list 2>&1)
+echo "$out" | grep -qx 'wifi_txpower = 11 (board default)' &&
+	ok "list shows the wifi_txpower board default" || bad "list wifi_txpower: $(echo "$out" | grep txpower)"
+rm -f "$tmp/etc-board/wifi-txpower"
+out=$(sh "$tool" get wifi_txpower 2>&1)
+[ "$out" = "auto (board default)" ] && ok "no board default: auto" ||
+	bad "get wifi_txpower without a default: $out"
 
 # 2. set: only the key's line changes; comments and other keys stay
 #    byte-identical.
@@ -146,7 +160,8 @@ out=$(imgfile config.txt | sed -n 's/^hostname=\(.*\)$/\1/p')
 # 3. validation: rejected values leave the drive untouched.
 before=$(md5sum "$img" | cut -d' ' -f1)
 for kv in "hostname -bad-" "wifi_psk short" "channel 99" "wifi_mode zz" \
-	"country USA" "sdio_mhz 7" "ssh_password_auth maybe"; do
+	"country USA" "sdio_mhz 7" "ssh_password_auth maybe" \
+	"wifi_txpower 21" "wifi_txpower 7" "wifi_txpower abc"; do
 	set -- $kv
 	out=$(sh "$tool" set "$1" "$2" 2>&1); rc=$?
 	[ "$rc" -eq 1 ] && [ "$(md5sum "$img" | cut -d' ' -f1)" = "$before" ] ||
@@ -160,6 +175,20 @@ out=$(sh "$tool" set debug "" 2>&1); rc=$?
 stop_saver
 [ "$rc" -eq 0 ] && ! imgfile config.txt | grep -q '^debug=' &&
 	ok "set key \"\" removes it" || bad "unset rc=$rc: $out"
+
+# 4b. wifi_txpower takes 8-20 (dBm) or auto (#55); "" removes it.
+for v in 12 auto ""; do
+	start_saver
+	out=$(sh "$tool" set wifi_txpower "$v" 2>&1); rc=$?
+	stop_saver
+	if [ -n "$v" ]; then
+		[ "$rc" -eq 0 ] && imgfile config.txt | grep -qx "wifi_txpower=$v" &&
+			ok "set wifi_txpower $v" || bad "set wifi_txpower $v rc=$rc: $out"
+	else
+		[ "$rc" -eq 0 ] && ! imgfile config.txt | grep -q '^wifi_txpower=' &&
+			ok "set wifi_txpower \"\" removes it" || bad "unset wifi_txpower rc=$rc: $out"
+	fi
+done
 
 # 5. the #43 marker refuses with rc 2 and no write.
 echo "kernel read-fail: test reason" > "$tmp/run/.boot-nosave"

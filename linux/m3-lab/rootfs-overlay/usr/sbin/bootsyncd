@@ -275,6 +275,7 @@ C6_MISS=0
 C6_HOLD=0
 C6_TRIES=0
 c6_watch() {
+	txpw_tick
 	C6_TICKS=$((C6_TICKS + 1))
 	[ "$C6_TICKS" -ge "$C6_WATCH_TICKS" ] || return 0
 	C6_TICKS=0
@@ -291,6 +292,7 @@ c6_watch() {
 		C6_MISS=0
 		C6_TRIES=0
 		ap_watch
+		txpw_watch
 		return 0
 	fi
 	C6_MISS=$((C6_MISS + 1))
@@ -349,6 +351,71 @@ ap_watch() {
 	fi
 	log "SoftAP did not start (status=AP_FAILED); asking S40network to restart the network"
 	( umask 022; exec "$C6_NET_CTL" restart ) >/dev/null 2>&1 &
+}
+
+# Wi-Fi TX power watch (#55), run by c6_watch on a link that answers.
+# S40network caps the C6's transmit power when it brings the link up, but
+# the C6 forgets the cap when wlan0 is rebuilt and may on a reconnection
+# (its country follows the access point).  TXPW_DONE holds "ifindex value"
+# of the last success.  wpa_supplicant keeps wlan0's operstate at "up" only
+# while a station is authorized (the driver never drops carrier), and a
+# reconnection can take less than one check, so every tick txpw_tick reads
+# it and, on anything else, marks TXPW_DONE stale ("- value").  A station
+# link that is up on an interface the cap was not set on makes txpw_watch
+# ask S40network for "apply wifi_txpower": at most one request in 30 s and
+# five per connection.  S40network rewrites TXPW_DONE once the link is up,
+# so its own restarts ask for nothing.  TXPW_RUN holds the cap S40network
+# works with; empty (auto) or absent means there is nothing to keep.
+# Builtins only.
+TXPW_RUN=${TXPW_RUN:-/run/wifi-txpower}
+TXPW_DONE=${TXPW_DONE:-/run/wifi-txpower.done}
+TXPW_NET=${TXPW_NET:-/sys/class/net/wlan0}
+TXPW_KEY=""
+TXPW_ASKS=0
+TXPW_WAIT=0
+txpw_tick() {
+	to=""
+	read -r to 2>/dev/null < "$TXPW_NET/operstate"
+	[ "$to" = up ] && return 0
+	# A new connection starts its own count of requests.
+	TXPW_KEY=""
+	[ -f "$TXPW_DONE" ] || return 0
+	td=""
+	tl=""
+	read -r td tl 2>/dev/null < "$TXPW_DONE"
+	[ "$td" = - ] && return 0
+	echo "- $tl" 2>/dev/null > "$TXPW_DONE" || true
+}
+txpw_watch() {
+	tw=""
+	[ -f "$TXPW_RUN" ] && read -r tw 2>/dev/null < "$TXPW_RUN"
+	[ -n "$tw" ] || return 0
+	to=""
+	read -r to 2>/dev/null < "$TXPW_NET/operstate"
+	[ "$to" = up ] || return 0
+	ti=""
+	read -r ti 2>/dev/null < "$TXPW_NET/ifindex"
+	[ -n "$ti" ] || return 0
+	td=""
+	[ -f "$TXPW_DONE" ] && read -r td _ 2>/dev/null < "$TXPW_DONE"
+	[ "$td" = "$ti" ] && return 0
+	tk=$ti
+	if [ "$tk" != "$TXPW_KEY" ]; then
+		TXPW_KEY=$tk
+		TXPW_ASKS=0
+		TXPW_WAIT=0
+	fi
+	if [ "$TXPW_WAIT" -gt 0 ]; then
+		TXPW_WAIT=$((TXPW_WAIT - 1))
+		return 0
+	fi
+	[ "$TXPW_ASKS" -lt 5 ] || return 0
+	TXPW_ASKS=$((TXPW_ASKS + 1))
+	TXPW_WAIT=2
+	log "Wi-Fi link up (wlan0 ifindex $tk); asking S40network for the TX power limit ($tw dBm)"
+	[ "$TXPW_ASKS" -eq 5 ] &&
+		log "Wi-Fi TX power: the fifth request on this connection; no more until it changes"
+	( umask 022; exec "$C6_NET_CTL" apply wifi_txpower ) >/dev/null 2>&1 &
 }
 
 # Validate a snapshot of the drive, save it to flash and apply what changed.

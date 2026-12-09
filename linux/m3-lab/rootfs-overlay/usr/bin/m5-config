@@ -109,7 +109,7 @@ key_present() {
 key_known() {
 	case "$1" in
 		hostname|wifi_mode|wifi_ssid|wifi_psk|wifi_pmf|channel|country|\
-		ntp_server|debug|sdio_mhz|ssh_password_auth|watchdog|deepsleep|\
+		wifi_txpower|ntp_server|debug|sdio_mhz|ssh_password_auth|watchdog|deepsleep|\
 		auto_reboot|autorun|autorun_restart|lp_core|lp_program|lp_period|\
 		ext5v_en|ext_ant_en|charger|brightness|text_color|camera|password|\
 		root_password|authorized_keys|root_authorized_keys) return 0 ;;
@@ -293,6 +293,11 @@ validate() { # $1 key, $2 value
 			case "$v" in
 				[A-Za-z][A-Za-z]) return 0 ;;
 				*) bad "country is a two-letter code (e.g. JP)" ;;
+			esac ;;
+		wifi_txpower)
+			case "$v" in
+				auto|[8-9]|1[0-9]|20) return 0 ;;
+				*) bad "wifi_txpower is 8-20 (dBm) or auto" ;;
 			esac ;;
 		ntp_server)
 			[ "$v" = none ] && return 0
@@ -723,6 +728,12 @@ do_get() { # -> DG_VAL, prints value
 						}
 					done < "$EFF"
 				fi ;;
+			wifi_txpower)
+				# Unset follows the board (11 on the Tab5, #55).
+				v=""
+				[ -r "$ETC_BOARD/wifi-txpower" ] &&
+					read -r v < "$ETC_BOARD/wifi-txpower"
+				v="${v:-auto} (board default)" ;;
 		esac
 	fi
 	DG_VAL=${v:-(unset)}
@@ -731,7 +742,7 @@ do_get() { # -> DG_VAL, prints value
 
 do_list() {
 	for k in hostname wifi_mode wifi_ssid wifi_psk wifi_pmf channel \
-		country ntp_server debug sdio_mhz ssh_password_auth watchdog \
+		country wifi_txpower ntp_server debug sdio_mhz ssh_password_auth watchdog \
 		deepsleep auto_reboot autorun autorun_restart \
 		lp_core lp_program lp_period ext5v_en ext_ant_en charger \
 		brightness text_color camera \
@@ -756,6 +767,8 @@ do_list() {
 					v=$CFG_VAL
 					[ -z "$v" ] && [ "$k" = wifi_ssid ] &&
 						{ eff_ssid 2>/dev/null; v=$ESSID; }
+					[ -z "$v" ] && [ "$k" = wifi_txpower ] &&
+						{ do_get wifi_txpower >/dev/null; v=$DG_VAL; }
 					echo "$k = ${v:-(unset)}"
 				fi ;;
 		esac

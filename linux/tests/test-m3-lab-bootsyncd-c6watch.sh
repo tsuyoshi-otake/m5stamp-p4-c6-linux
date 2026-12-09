@@ -1,5 +1,5 @@
 #!/bin/sh
-# bootsyncd C6 link watch (#41): two misses in a row on the driver's
+# bootsyncd C6 link watch (#41) and TX power watch (#55): two misses in a row on the driver's
 # observation node ask S40network for a re-init; the watch then holds off,
 # slows down when the re-inits do not help, and leaves a healthy link, a
 # missing driver and a reload in progress alone.
@@ -11,8 +11,8 @@ tmp=${TMPDIR:-/tmp}/bootsyncd-c6watch-test.$$
 trap 'rm -rf -- "$tmp"' EXIT HUP INT TERM
 mkdir -p "$tmp"
 
-# Source just the two watches; their globals are set by reset() below.
-sed -n '/^c6_watch()/,/^}/p; /^ap_watch()/,/^}/p' "$daemon" > "$tmp/funcs.sh"
+# Source just the watches; their globals are set by reset() below.
+sed -n '/^c6_watch()/,/^}/p; /^ap_watch()/,/^}/p; /^txpw_tick()/,/^}/p; /^txpw_watch()/,/^}/p' "$daemon" > "$tmp/funcs.sh"
 
 # The S40network stand-in records how it was called.
 cat > "$tmp/net-ctl" <<EOF
@@ -27,6 +27,9 @@ C6_OBS="$tmp/obs"
 C6_NET_CTL="$tmp/net-ctl"
 C6_NET_LOCK="$tmp/lock"
 C6_STATUS="$tmp/status"
+TXPW_RUN="$tmp/txpw"
+TXPW_DONE="$tmp/txpw.done"
+TXPW_NET="$tmp/net"
 reset() {
 	C6_WATCH_TICKS=10
 	C6_TICKS=0
@@ -35,7 +38,16 @@ reset() {
 	C6_TRIES=0
 	AP_MISS=0
 	AP_TRIES=0
-	rm -rf "$tmp/calls" "$tmp/log" "$tmp/lock" "$C6_OBS" "$C6_STATUS"
+	TXPW_KEY=""
+	TXPW_ASKS=0
+	TXPW_WAIT=0
+	rm -rf "$tmp/calls" "$tmp/log" "$tmp/lock" "$C6_OBS" "$C6_STATUS" "$TXPW_RUN" "$TXPW_DONE" "$TXPW_NET"
+}
+# link OPERSTATE IFINDEX: wlan0's sysfs files as the watch reads them
+link() {
+	mkdir -p "$TXPW_NET"
+	echo "$1" > "$TXPW_NET/operstate"
+	echo "$2" > "$TXPW_NET/ifindex"
 }
 # status STATE: a status file in update-status's shape
 status() {
@@ -162,8 +174,8 @@ sed -n '/^while true; do$/,/^done$/p' "$daemon" | sed -n '2,4p' | grep -q '^	c6_
 
 # 10. The watches exec nothing while the link is fine (NOMMU: an exec is
 # ~0.5 MB): no command substitution, no external program.
-if sed -n '/^c6_watch()/,/^}/p; /^ap_watch()/,/^}/p' "$daemon" | grep -v 'C6_NET_CTL' | grep -qE '\$\([^(]|`|grep|sed|cat '; then
-	echo "FAIL: c6_watch/ap_watch run an external program on the healthy path"
+if sed -n '/^c6_watch()/,/^}/p; /^ap_watch()/,/^}/p; /^txpw_tick()/,/^}/p; /^txpw_watch()/,/^}/p' "$daemon" | grep -v 'C6_NET_CTL' | grep -qE '\$\([^(]|`|grep|sed|cat '; then
+	echo "FAIL: c6_watch/ap_watch/txpw_watch run an external program on the healthy path"
 	fails=$((fails + 1))
 else
 	echo "ok: the watches use builtins only"
@@ -259,6 +271,145 @@ reset
 echo "status=ok" > "$C6_OBS"
 ticks 100
 want_calls "no status file, no request" 0
+
+# 19. TX power watch (#55): no cap (auto, or S40network has not run yet)
+# asks for nothing on a connected link.
+reset
+echo "status=ok" > "$C6_OBS"
+link up 21
+ticks 100
+want_calls "no TX power file, no request" 0
+: > "$TXPW_RUN"
+ticks 100
+want_calls "TX power auto, no request" 0
+
+# 20. A cap that S40network already set on this interface: nothing.
+reset
+echo "status=ok" > "$C6_OBS"
+echo 11 > "$TXPW_RUN"
+link up 21
+echo "21 11" > "$TXPW_DONE"
+ticks 100
+want_calls "cap set on this connection, no request" 0
+
+# 21. Not connected (operstate dormant, as wpa_supplicant leaves it until
+# the station is authorized; the driver never drops carrier): nothing
+# asked, and the done file is marked stale with the cap kept.
+reset
+echo "status=ok" > "$C6_OBS"
+echo 11 > "$TXPW_RUN"
+link dormant 21
+echo "21 11" > "$TXPW_DONE"
+ticks 100
+want_calls "not authorized, no request" 0
+[ "$(cat "$TXPW_DONE")" = "- 11" ] &&
+	echo "ok: a dropped link marks the done file stale" ||
+	{ echo "FAIL: done file: $(cat "$TXPW_DONE")"; fails=$((fails + 1)); }
+link down 21
+rm -f "$TXPW_DONE"
+ticks 100
+want_calls "link down, no request" 0
+[ ! -e "$TXPW_DONE" ] &&
+	echo "ok: a missing done file stays missing" ||
+	{ echo "FAIL: done file appeared: $(cat "$TXPW_DONE")"; fails=$((fails + 1)); }
+
+# 22. Connected on a link the cap was not set on: the request at the
+# first look, "apply wifi_txpower"; again every 30 s while it does not
+# take, five in all, the last one said in the log.
+reset
+echo "status=ok" > "$C6_OBS"
+echo 11 > "$TXPW_RUN"
+link up 21
+echo "20 11" > "$TXPW_DONE"
+ticks 10
+want_calls "a new connection asks at the first look" 1
+[ "$(cat "$tmp/calls")" = "apply wifi_txpower" ] &&
+	echo "ok: the request is 'apply wifi_txpower'" ||
+	{ echo "FAIL: request was '$(cat "$tmp/calls")'"; fails=$((fails + 1)); }
+grep -q 'Wi-Fi link up (wlan0 ifindex 21); asking S40network for the TX power limit (11 dBm)' "$tmp/log" &&
+	echo "ok: the log names the link and the cap" ||
+	{ echo "FAIL: log: $(cat "$tmp/log")"; fails=$((fails + 1)); }
+ticks 29
+want_calls "no second request within 30 s" 1
+ticks 1
+want_calls "the second request 30 s later" 2
+ticks 1000
+want_calls "five requests at most per connection" 5
+grep -q 'fifth request on this connection' "$tmp/log" &&
+	echo "ok: the fifth request is said" ||
+	{ echo "FAIL: log: $(cat "$tmp/log")"; fails=$((fails + 1)); }
+
+# 23. Once S40network records the success, nothing more; a reconnection
+# seen by a check (operstate left "up") or a new interface (ifindex) asks
+# again, and a new connection gets five requests of its own.
+reset
+echo "status=ok" > "$C6_OBS"
+echo 11 > "$TXPW_RUN"
+link up 21
+ticks 10
+want_calls "first connection asks" 1
+echo "21 11" > "$TXPW_DONE"
+ticks 100
+want_calls "recorded success, no more requests" 1
+link dormant 21
+ticks 20
+want_calls "while reconnecting, no request" 1
+link up 21
+ticks 10
+want_calls "a reconnection asks again" 2
+echo "21 11" > "$TXPW_DONE"
+link up 22
+ticks 10
+want_calls "a re-created interface asks again" 3
+ticks 1000
+want_calls "five requests on the new interface" 7
+link dormant 22
+ticks 20
+link up 22
+ticks 10
+want_calls "a reconnection starts a new count" 8
+
+# 23b. A reconnection shorter than one check (a second dormant) is seen;
+# a network restart that records the cap itself asks for nothing.
+reset
+echo "status=ok" > "$C6_OBS"
+echo 11 > "$TXPW_RUN"
+link up 21
+echo "21 11" > "$TXPW_DONE"
+ticks 25
+link dormant 21
+ticks 1
+link up 21
+ticks 10
+want_calls "a one-second reconnection asks again" 1
+reset
+echo "status=ok" > "$C6_OBS"
+echo 11 > "$TXPW_RUN"
+link up 21
+echo "21 11" > "$TXPW_DONE"
+ticks 25
+link dormant 22
+ticks 3
+link up 22
+echo "22 11" > "$TXPW_DONE"
+ticks 100
+want_calls "S40network's own record after a restart: no request" 0
+
+# 24. A dead link is the link watch's: no TX power request beside the
+# re-init.
+reset
+echo "status=read_fail ret=-110" > "$C6_OBS"
+echo 11 > "$TXPW_RUN"
+link up 21
+ticks 20
+[ "$(cat "$tmp/calls")" = "apply c6link" ] &&
+	echo "ok: dead link: only the re-init" ||
+	{ echo "FAIL: dead link: $(cat "$tmp/calls")"; fails=$((fails + 1)); }
+
+# 25. The loop's healthy path runs the TX power watch after the SoftAP one.
+sed -n '/^c6_watch()/,/^}/p' "$daemon" | grep -A1 '^		ap_watch$' | grep -q '^		txpw_watch$' &&
+	echo "ok: c6_watch runs txpw_watch on a link that answers" ||
+	{ echo "FAIL: txpw_watch is not called after ap_watch"; fails=$((fails + 1)); }
 
 if [ "$fails" -eq 0 ]; then
 	echo "PASS: bootsyncd C6 link watch"
