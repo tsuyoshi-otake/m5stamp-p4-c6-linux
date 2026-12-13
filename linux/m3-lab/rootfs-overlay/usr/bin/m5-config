@@ -478,7 +478,7 @@ _drive_clean() {
 drive_available() {
 	if lun_file; then
 		_b=""
-		read -r _b < "$LF" || { [ -f "$RUN_DIR/.bootsync-ready" ] && return 1; }
+		read -r _b < "$LF" || { [ ! -s "$LF" ] || return 1; }
 		[ -z "$_b" ]
 	else
 		for _u in "$UDC_ROOT"/*; do [ ! -e "$_u" ] || return 1; done
@@ -671,6 +671,13 @@ _drive_save() {
 		_nap 5 || sleep 1 2>/dev/null || _spin
 		_saved=""
 		[ -f "$FLASH_HASH_FILE" ] && read -r _saved < "$FLASH_HASH_FILE"
+		if [ -s "$RUN_DIR/.boot-staged" ]; then
+			read -r _crc _hash < "$RUN_DIR/.boot-staged"
+			if [ "$_hash" = "$new" ] && [ "$_crc" != unknown ]; then
+				echo "m5-config: waiting for software reboot; power loss discards this change" >&2
+				return 3
+			fi
+		fi
 		if save_result "$_saved"; then
 			echo "m5-config: saved to flash"
 			_apply_wait

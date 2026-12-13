@@ -4,10 +4,10 @@
 #     hardware and record the hashes in linux/tests/*hardware-validation-*.md.
 #  2. Push a tag.  The tag run does not rebuild -- the image embeds the git
 #     revision and the runner's host name, so a rebuild never matches the
-#     validated hashes.  It takes the assets of the newest successful manual
+#     validated hashes.  It takes the assets of the recorded successful manual
 #     build of an ancestor whose sources are the same as the tag's (only
-#     docs, validation records and CI files may differ), refuses them unless
-#     every hash is in a validation record, and publishes them.
+#     docs and validation records may differ), refuses them unless
+#     the exact build run and asset list match the validation record.
 name: release
 on:
   push:
@@ -64,7 +64,7 @@ jobs:
             --output release --version "$VERSION"
           cat release/SHA256SUMS.txt
       # Corresponding source, patches and license texts (#31).  It is not
-      # flashed, so it stays out of SHA256SUMS.txt and the validation check.
+      # flashed. Include its hash so the verified source ships with the image.
       # host-sources (build-host tools, not shipped) is left out, and the
       # kernel tarball that linux and linux-headers share is stored once.
       - name: Package legal-info
@@ -103,7 +103,7 @@ jobs:
           VERSION=$GITHUB_REF_NAME
           [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
           record=(linux/tests/"$VERSION"-hardware-validation-*.md)
-          [[ ${#record[@]} == 1 && -f "${record[0]} ]]
+          [[ ${#record[@]} == 1 && -f "${record[0]}" ]]
           run=$(sed -n 's/^Build run: \([0-9][0-9]*\)$/\1/p' "${record[0]}")
           [[ "$run" =~ ^[0-9]+$ ]]
           sha=$(gh run view "$run" --json headSha,conclusion,event,workflowName \

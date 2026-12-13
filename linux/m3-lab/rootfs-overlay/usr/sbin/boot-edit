@@ -154,6 +154,12 @@ while [ "$i" -lt "$SAVE_WAIT" ]; do
 	sleep 1
 	saved=""
 	[ -f "$FLASH_HASH_FILE" ] && read -r saved < "$FLASH_HASH_FILE"
+	if [ -s "$RUN_DIR/.boot-staged" ]; then
+		read -r crc staged_hash < "$RUN_DIR/.boot-staged"
+		if [ "$staged_hash" = "$new" ] && [ "$crc" != unknown ]; then
+			die "waiting for software reboot; power loss discards this change"
+		fi
+	fi
 	if save_result "$saved"; then
 		echo "boot-edit: saved to flash"
 		exit 0

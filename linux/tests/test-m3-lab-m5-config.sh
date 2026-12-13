@@ -1835,11 +1835,11 @@ stop_saver
 # that menu was turned away as "another m5-config is running" -- by
 # its own pid.  Forget-then-pair in the Bluetooth menu is two saves in
 # one session (#41).  The stub refuses the cleanup's rm
-# (-rf MNT IMG LOCK) once per marker file; every other rm is real.
+# (-rf LOCK) once per marker file; every other rm is real.
 real_rm=$(command -v rm)
 cat > "$tmp/bin/rm" <<EOF
 #!/bin/sh
-if [ "\$#" = 4 ] && [ "\$4" = "$tmp/run/.boot-edit.lock" ] &&
+if [ "\$#" = 2 ] && [ "\$2" = "$tmp/run/.boot-edit.lock" ] &&
 	[ ! -e "$tmp/rm-refused" ]; then
 	: > "$tmp/rm-refused"
 	exit 126

@@ -63,6 +63,14 @@ sig_if_running() {
 	done
 }
 
+dhcp_server_ready() {
+	proc_running udhcpd || return 1
+	while read -r slot local_addr rest; do
+		case "$local_addr" in *:0043) return 0 ;; esac
+	done < /proc/net/udp
+	return 1
+}
+
 proc_running() {
 	for f in /proc/[0-9]*/comm; do
 		c=""
@@ -322,12 +330,14 @@ txpower_apply() {
 	if [ -z "$TXPW" ]; then
 		# auto: only a cap set earlier this boot needs undoing.
 		[ -n "$tl" ] || return 0
+		: > "$TXPW_RUN.auto"
 		if iw dev wlan0 set txpower auto 2>/dev/null; then
-			rm -f "$TXPW_DONE"
+			rm -f "$TXPW_DONE" "$TXPW_RUN.auto"
 			net_note "M3-lab: Wi-Fi TX power back to the C6 default"
 		fi
 		return 0
 	fi
+	rm -f "$TXPW_RUN.auto"
 	to=""
 	ti=""
 	read -r to < "$TXPW_NET/operstate" 2>/dev/null
@@ -779,13 +789,13 @@ start() {
 						respawn -- udhcpd -f -S /etc/udhcpd.conf >/dev/null 2>&1 &
 						echo $! > "$UDHCPD_SUP"
 					net_tick 1
-					if proc_running udhcpd; then echo "M3-lab: udhcpd ready on wlan0 (192.168.4.1)"; else echo "M3-lab: udhcpd launch requested but not ready"; fi
+					if dhcp_server_ready; then echo "M3-lab: udhcpd ready on wlan0 (192.168.4.1)"; else echo "M3-lab: udhcpd launch requested but not ready"; fi
 					else
 						echo "M3-lab: udhcpd not found"
 					fi
 					echo "M3-lab: SoftAP started (SSID: ${AP_SSID:-m5}, IP: 192.168.4.1)"
 					ssh_restart
-					if proc_running udhcpd; then
+					if dhcp_server_ready; then
 						net_status "AP_ACTIVE" "192.168.4.1" "255.255.255.0" "192.168.4.1" "${AP_SSID:-m5}" "ap"
 					else
 						net_status "AP_DHCP_FAILED" "192.168.4.1" "255.255.255.0" "192.168.4.1" "${AP_SSID:-m5}" "ap"

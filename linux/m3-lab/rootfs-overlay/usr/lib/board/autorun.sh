@@ -271,10 +271,10 @@ autorun_apply() {
 	autorun_stop
 	rm -rf "$AUTORUN_OLD"
 	if [ -d "$AUTORUN_DIR" ]; then
-		mv -f "$AUTORUN_DIR" "$AUTORUN_OLD" || return 1
+		mv -f "$AUTORUN_DIR" "$AUTORUN_OLD" || { autorun_start; return 1; }
 	fi
 	mv -f "$AUTORUN_NEW" "$AUTORUN_DIR" || {
-		[ -d "$AUTORUN_OLD" ] && mv -f "$AUTORUN_OLD" "$AUTORUN_DIR"
+		[ -d "$AUTORUN_OLD" ] && mv -f "$AUTORUN_OLD" "$AUTORUN_DIR" && autorun_start
 		return 1
 	}
 	rm -rf "$AUTORUN_OLD" "$AUTORUN_SUM.new"

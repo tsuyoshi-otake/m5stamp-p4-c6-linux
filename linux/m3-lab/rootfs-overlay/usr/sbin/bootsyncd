@@ -148,11 +148,11 @@ cfg_value() { # FILE KEY -> CFG_VALUE
 		fi
 		case "$_cfg_l" in *=*) ;; *) continue ;; esac
 		_cfg_k=${_cfg_l%%=*}; _cfg_v=${_cfg_l#*=}
-		while :; do case "$_cfg_k" in " "|"$_cfg_tab"*) _cfg_k=${_cfg_k#?} ;; *) break ;; esac; done
+		while :; do case "$_cfg_k" in " "*|"$_cfg_tab"*) _cfg_k=${_cfg_k#?} ;; *) break ;; esac; done
 		while :; do case "$_cfg_k" in *" "|*"$_cfg_tab") _cfg_k=${_cfg_k%?} ;; *) break ;; esac; done
 		case "$_cfg_k" in ''|'#'*|*' '*|*"$_cfg_tab"*) continue ;; esac
 		[ "$_cfg_k" = "$2" ] || continue
-		while :; do case "$_cfg_v" in " "|"$_cfg_tab"*) _cfg_v=${_cfg_v#?} ;; *) break ;; esac; done
+		while :; do case "$_cfg_v" in " "*|"$_cfg_tab"*) _cfg_v=${_cfg_v#?} ;; *) break ;; esac; done
 		while :; do case "$_cfg_v" in *" "|*"$_cfg_tab") _cfg_v=${_cfg_v%?} ;; *) break ;; esac; done
 		CFG_VALUE=$_cfg_v
 		return 0
@@ -471,7 +471,10 @@ txpw_tick() {
 txpw_watch() {
 	tw=""
 	[ -f "$TXPW_RUN" ] && read -r tw 2>/dev/null < "$TXPW_RUN"
-	[ -n "$tw" ] || return 0
+	if [ -z "$tw" ]; then
+		[ -f "$TXPW_RUN.auto" ] || return 0
+		tw=auto
+	fi
 	to=""
 	read -r to 2>/dev/null < "$TXPW_NET/operstate"
 	[ "$to" = up ] || return 0
@@ -480,7 +483,10 @@ txpw_watch() {
 	[ -n "$ti" ] || return 0
 	td=""
 	[ -f "$TXPW_DONE" ] && read -r td applied 2>/dev/null < "$TXPW_DONE"
-	[ "$td" = "$ti" ] && [ "$applied" = "$tw" ] && return 0
+	if [ "$td" = "$ti" ] && [ "$applied" = "$tw" ]; then
+		TXPW_KEY=""
+		return 0
+	fi
 	tk=$ti:$tw
 	if [ "$tk" != "$TXPW_KEY" ]; then
 		TXPW_KEY=$tk
@@ -556,7 +562,7 @@ import_snapshot() {
 	NEW_HASH=$HASH
 	FLASH_HASH=""
 	[ -f "$FLASH_HASH_FILE" ] && read -r FLASH_HASH < "$FLASH_HASH_FILE"
-	if [ "$NEW_HASH" = "$FLASH_HASH" ] && [ ! -f "$STAGED" ]; then
+	if [ "$NEW_HASH" = "$FLASH_HASH" ] && [ ! -f "$STAGED" ] && [ ! -f /run/.boot-applying ]; then
 		log "Drive unchanged since it was last saved"
 		rm -f "$SNAP_IMG"
 		return 0
@@ -615,7 +621,9 @@ import_snapshot() {
 		rm -rf "$SNAP_IMG" "$STAGE" "$AUTORUN_NEW"
 		return 1
 	fi
-	if [ "$NEW_HASH" = "$FLASH_HASH" ]; then
+	if [ "$NEW_HASH" = "$FLASH_HASH" ] && [ ! -f "$STAGED" ]; then
+		: # A previous process committed but did not finish live application.
+	elif [ "$NEW_HASH" = "$FLASH_HASH" ]; then
 		# Undo a pending PSRAM change without rewriting flash. The C
 		# helper compares the CRC under the staging lock.
 		read -r oldcrc oldhash < "$STAGED" &&
@@ -628,6 +636,7 @@ import_snapshot() {
 	fi
 	case "$rc" in
 		0)
+			: > /run/.boot-applying || return 1
 			log "Saved to flash hash=$NEW_HASH"
 			echo "$NEW_HASH" > "$FLASH_HASH_FILE.new" &&
 				mv -f "$FLASH_HASH_FILE.new" "$FLASH_HASH_FILE" || return 1
@@ -724,6 +733,7 @@ import_snapshot() {
 	# Restarts the program only when it or its autorun= settings changed.
 	autorun_apply
 	# With keys to apply, S40network reports the end of the apply.
+	rm -f /run/.boot-applying
 	[ -n "$NET_KEYS" ] || apply_done
 	return 0
 }
@@ -761,7 +771,7 @@ if [ -f "$STAGED" ]; then
 		fi
 	fi
 fi
-if [ -f "$PENDING_MARK" ]; then PENDING=1; fi
+if [ -f "$PENDING_MARK" ] || [ -f /run/.boot-applying ]; then PENDING=1; fi
 if [ -s /run/.boot-processed ]; then
 	read -r processed < /run/.boot-processed
 	if ! boot_hash "$BOOT_IMG" || [ "$HASH" != "$processed" ]; then
@@ -804,6 +814,7 @@ while true; do
 	# eject is imported, leave the LUN empty for the requesting editor.
 	if [ "$LUN_STATE" = device-owned ]; then
 		if [ -f "$RESERVE/ready" ] && reserved; then continue; fi
+		if [ -d "$RESERVE" ] && [ "$attempts" -gt 3 ]; then continue; fi
 		if [ "$RETURN_WAIT" -gt 0 ]; then
 			RETURN_WAIT=$((RETURN_WAIT - 1))
 			[ "$RETURN_WAIT" -gt 0 ] || return_drive
