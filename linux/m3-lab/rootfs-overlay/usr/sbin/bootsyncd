@@ -814,7 +814,10 @@ while true; do
 	# eject is imported, leave the LUN empty for the requesting editor.
 	if [ "$LUN_STATE" = device-owned ]; then
 		if [ -f "$RESERVE/ready" ] && reserved; then continue; fi
-		if [ -d "$RESERVE" ] && [ "$attempts" -gt 3 ]; then continue; fi
+		if [ -d "$RESERVE" ] && [ "$attempts" -gt 3 ]; then
+			echo "previous drive import failed; safely eject after correcting it" > "$RESERVE/error"
+			continue
+		fi
 		if [ "$RETURN_WAIT" -gt 0 ]; then
 			RETURN_WAIT=$((RETURN_WAIT - 1))
 			[ "$RETURN_WAIT" -gt 0 ] || return_drive

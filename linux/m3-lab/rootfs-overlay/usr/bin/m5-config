@@ -470,7 +470,7 @@ _drive_clean() {
 	rm -rf "$MNT" "$WORK_IMG"
 	drop_drive
 	if [ "$reserved" = 1 ]; then
-		rm -f "$RUN_DIR/.boot-reserve/ready" "$RUN_DIR/.boot-reserve/pid"
+		rm -f "$RUN_DIR/.boot-reserve/ready" "$RUN_DIR/.boot-reserve/error" "$RUN_DIR/.boot-reserve/pid"
 		rmdir "$RUN_DIR/.boot-reserve"
 		reserved=""
 	fi
@@ -478,7 +478,9 @@ _drive_clean() {
 drive_available() {
 	if lun_file; then
 		_b=""
-		read -r _b < "$LF" || { [ ! -s "$LF" ] || return 1; }
+		# An ejected sysfs attribute returns zero bytes but stat reports
+		# a page. Preserve a real read error rather than testing its size.
+		_b=$(cat "$LF" 2>/dev/null) || return 1
 		[ -z "$_b" ]
 	else
 		for _u in "$UDC_ROOT"/*; do [ ! -e "$_u" ] || return 1; done
@@ -493,6 +495,7 @@ reserve_drive() {
 	echo "m5-config: safely eject the drive on the PC to continue" >&2
 	_wait=0
 	while [ "$_wait" -lt 30 ]; do
+		[ ! -f "$RUN_DIR/.boot-reserve/error" ] || return 1
 		[ -f "$RUN_DIR/.boot-reserve/ready" ] && drive_available && return 0
 		_nap 5 || sleep 1 || return 1
 		_wait=$((_wait + 1))
