@@ -57,7 +57,8 @@ publish_image() {
 save_result() {
 	[ -f "$RUN_DIR/.boot-staged" ] && return 1
 	if [ -e "$RUN_DIR/.bootsync-ready" ]; then
-		read -r ack hash < "$RUN_DIR/.boot-ack" 2>/dev/null &&
+		[ -s "$RUN_DIR/.boot-ack" ] &&
+			read -r ack hash 2>/dev/null < "$RUN_DIR/.boot-ack" &&
 			[ "$ack $hash" = "$NEXT $new" ]
 	else
 		[ "$1" = "$new" ]

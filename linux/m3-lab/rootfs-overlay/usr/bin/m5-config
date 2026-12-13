@@ -492,7 +492,23 @@ reserve_drive() {
 	mkdir "$RUN_DIR/.boot-reserve" || return 1
 	reserved=1
 	echo "$$" > "$RUN_DIR/.boot-reserve/pid" || return 1
-	echo "m5-config: safely eject the drive on the PC to continue" >&2
+	# A bound gadget keeps an open backing file even without a USB
+	# cable. Only request a normal unload while physically detached.
+	# The kernel still enforces medium-removal protection. Wait for
+	# bootsyncd to import and grant the reservation on either path.
+	state=""
+	for controller in "$UDC_ROOT"/*; do
+		[ -r "$controller/state" ] || continue
+		read -r state < "$controller/state" || state=""
+		break
+	done
+	if [ "$state" = "not attached" ] && [ "$(cat "$LF")" = "$BOOT_IMG" ]; then
+		read -r state < "$controller/state" &&
+			[ "$state" = "not attached" ] &&
+			printf '\n' > "$LF" || return 1
+	else
+		echo "m5-config: safely eject the drive on the PC to continue" >&2
+	fi
 	_wait=0
 	while [ "$_wait" -lt 30 ]; do
 		[ ! -f "$RUN_DIR/.boot-reserve/error" ] || return 1

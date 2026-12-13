@@ -51,3 +51,30 @@ printf '\357\273\277  auto_reboot = no\r\nauto_reboot=yes\n' > "$d/conf"
 cfg_value "$d/conf" auto_reboot
 [ "$CFG_VALUE" = no ]
 echo "PASS: generation, ownership, queue and config"
+
+: > "$RUN_DIR/.bootsync-ready"
+if save_result B 2>"$d/error"; then exit 1; fi
+[ ! -s "$d/error" ]
+echo "1 B" > "$RUN_DIR/.boot-ack"
+save_result B
+# Model a bound but disconnected gadget. Connected storage must never be
+# detached by a settings command, even when the wait is interrupted.
+sed -n '/^lun_file()/,/^}/p;/^drive_available()/,/^}/p;/^reserve_drive()/,/^}/p' \
+	"$root/usr/bin/m5-config" > "$d/reserve"
+. "$d/reserve"
+UDC_ROOT=$d/sys
+g=$UDC_ROOT/udc0
+back=$g/device/udc/udc0/gadget/lun0/file
+mkdir -p "$g/device/udc/udc0/gadget/lun0"
+echo "$BOOT_IMG" > "$back"
+echo configured > "$g/state"
+_nap() { return 1; }
+sleep() { return 1; }
+if reserve_drive; then exit 1; fi
+[ "$(cat "$back")" = "$BOOT_IMG" ]
+rm -rf "$RUN_DIR/.boot-reserve"
+echo 'not attached' > "$g/state"
+_nap() { : > "$RUN_DIR/.boot-reserve/ready"; }
+reserve_drive
+[ -z "$(cat "$back")" ]
+echo "PASS: quiet wait and disconnected USB handoff"
