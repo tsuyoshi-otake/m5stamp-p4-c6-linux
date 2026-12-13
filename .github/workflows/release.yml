@@ -22,6 +22,8 @@ permissions:
   actions: read
 jobs:
   build:
+    env:
+      BUILD_VERSION: ${{ github.event.inputs.version }}
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 360
@@ -54,7 +56,7 @@ jobs:
           LEGAL_INFO=1 bash linux/release-build.sh --vendor "$RUNNER_TEMP/out" --profile m3-lab
       - name: Package
         run: |
-          VERSION=${{ github.event.inputs.version }}
+          VERSION="$BUILD_VERSION"
           [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           python3 linux/tools/package-release.py \
             --build-output "$RUNNER_TEMP/out" \
@@ -67,7 +69,7 @@ jobs:
       # kernel tarball that linux and linux-headers share is stored once.
       - name: Package legal-info
         run: |
-          VERSION=${{ github.event.inputs.version }}
+          VERSION="$BUILD_VERSION"
           [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           src="$RUNNER_TEMP/out/buildroot/legal-info/sources"
           for t in "$src"/linux-custom/linux-*.tar.gz; do
@@ -78,6 +80,9 @@ jobs:
           tar -czf "release/m5stamp-p4-c6-linux-smp-$VERSION-legal-info.tar.gz" \
             -C "$RUNNER_TEMP/out/buildroot" --exclude=legal-info/host-sources legal-info
           ls -l release/*-legal-info.tar.gz
+          (cd release && sha256sum *-legal-info.tar.gz >> SHA256SUMS.txt)
+          printf '%s %s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" "$VERSION" > release/build.txt
+          git submodule status --recursive >> release/build.txt
       - uses: actions/upload-artifact@v4
         with:
           name: release-assets
@@ -97,27 +102,21 @@ jobs:
         run: |
           VERSION=$GITHUB_REF_NAME
           [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
-          runs=$(gh run list --workflow release.yml --event workflow_dispatch \
-            --status success --limit 50 --json databaseId,headSha \
-            --jq '.[] | "\(.databaseId) \(.headSha)"')
-          run=
-          while read -r id sha; do
-            [ -n "$id" ] || continue
-            git merge-base --is-ancestor "$sha" HEAD 2>/dev/null || continue
-            # Sources, submodules and build scripts must be the tag's.
-            if git diff --name-only "$sha" HEAD |
-              grep -vE '\.md$|^docs/|^\.github/|^\.gitignore$' | grep -q .; then
-              continue
-            fi
-            run=$id
-            echo "using workflow_dispatch run $id built from $sha"
-            break
-          done <<< "$runs"
-          if [ -z "$run" ]; then
-            echo "no successful workflow_dispatch build of $GITHUB_REF_NAME's sources" >&2
+          record=(linux/tests/"$VERSION"-hardware-validation-*.md)
+          [[ ${#record[@]} == 1 && -f "${record[0]} ]]
+          run=$(sed -n 's/^Build run: \([0-9][0-9]*\)$/\1/p' "${record[0]}")
+          [[ "$run" =~ ^[0-9]+$ ]]
+          sha=$(gh run view "$run" --json headSha,conclusion,event,workflowName \
+            --jq 'select(.event == "workflow_dispatch" and .conclusion == "success" and .workflowName == "release") | .headSha')
+          git merge-base --is-ancestor "$sha" HEAD
+          changes=$(git diff --name-only "$sha" HEAD)
+          if grep -vE '\.md$|^docs/|^\.gitignore$' <<< "$changes" | grep .; then
+            echo 'Build inputs changed after validation' >&2
             exit 1
           fi
+          echo "RECORD=${record[0]}" >> "$GITHUB_ENV"
           gh run download "$run" -n release-assets -D release
+          test "$(head -1 release/build.txt)" = "$run $sha $VERSION"
           ls -l release
           test -f "release/m5stamp-p4-c6-linux-smp-$VERSION-16mb.bin.gz" || {
             echo "run $run was not built as $VERSION" >&2
@@ -128,11 +127,12 @@ jobs:
         run: |
           python3 linux/tools/check-validated-hashes.py \
             --sums release/SHA256SUMS.txt \
-            --validation linux/tests/*hardware-validation-*.md
+            --prefix "m5stamp-p4-c6-linux-smp-$GITHUB_REF_NAME" --validation "$RECORD"
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mapfile -t assets < <(awk '{print "release/" $2}' release/SHA256SUMS.txt)
+          prefix="release/m5stamp-p4-c6-linux-smp-$GITHUB_REF_NAME"
+          assets=("$prefix.zip" "$prefix-16mb.bin.gz" "$prefix-debug.tar.xz" "$prefix-legal-info.tar.gz")
           gh release create "${{ github.ref_name }}" --verify-tag --generate-notes \
             "${assets[@]}" release/SHA256SUMS.txt

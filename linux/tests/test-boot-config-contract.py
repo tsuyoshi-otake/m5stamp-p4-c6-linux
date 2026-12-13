@@ -53,7 +53,8 @@ def main() -> None:
         assert "riscv32-linux-gcc -Os -fPIC -Wl,-elf2flt" in readme
         assert "### 5. Autorun from the USB drive (Pico-style)" in readme
 
-    assert "\t\tdevice-owned)\n\t\t\tIMPORT_MODE=eject\n" in bootsync
+    assert 'if [ "$LUN_STATE" = device-owned ]; then' in bootsync
+    assert 'IMPORT_MODE=eject' in bootsync and 'read_generation' in bootsync
     assert "mount -t vfat -o ro,loop" in bootsync
     assert 'BOOT_COMMIT="/usr/sbin/boot-commit"' in bootsync
     assert '"$BOOT_COMMIT" "$SNAP_IMG"' in bootsync
@@ -209,7 +210,7 @@ def main() -> None:
     # plus the pending file.  maxcpus= is read by nothing (#5), so it must
     # not claim to apply at the next boot.
     assert "apply)" in network and 'net_apply "$@"' in network
-    assert "ssh_password_auth|sdio_mhz|watchdog)" in network
+    assert "ssh_password_auth|sdio_mhz|watchdog|lp_core|lp_program|lp_period|deepsleep)" in network
     assert "ES_CONFIG: $k= changed; applies at the next boot" in network
     assert "ES_CONFIG: maxcpus= has no effect" in network
     assert "wifi_ssid|wifi_psk|wifi_pmf|ssid|wpa_supplicant.conf)" in network

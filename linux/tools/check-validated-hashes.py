@@ -22,7 +22,7 @@ def read_sums(path: Path) -> dict[str, str]:
     if not lines:
         raise ValueError("checksum list is empty")
     for line in lines:
-        match = re.fullmatch(r"([0-9a-f]{64})  (\S+)", line.strip())
+        match = re.fullmatch(r"([0-9a-f]{64})  ([A-Za-z0-9._-]+)", line.strip())
         if not match:
             raise ValueError(f"invalid checksum line: {line!r}")
         name, digest = match.group(2), match.group(1)
@@ -40,6 +40,7 @@ def main() -> int:
         "--ignore", nargs="*", default=["-debug.tar.xz"],
         help="asset name suffixes that need no hardware validation",
     )
+    parser.add_argument("--prefix", help="Board and exact version from the release tag")
     args = parser.parse_args()
 
     validated: dict[str, set[str]] = {}
@@ -52,9 +53,16 @@ def main() -> int:
     except (OSError, UnicodeError, ValueError) as exc:
         print(f"invalid release checksum list: {exc}", file=sys.stderr)
         return 1
+    if args.prefix:
+        required = {args.prefix + suffix for suffix in (
+            ".zip", "-16mb.bin", "-16mb.bin.gz", "-debug.tar.xz", "-legal-info.tar.gz"
+        )}
+        if set(sums) != required:
+            print("release set mismatch:", sorted(required ^ set(sums)), file=sys.stderr)
+            return 1
     failed = False
     for name, digest in sorted(sums.items()):
-        if any(name.endswith(suffix) for suffix in args.ignore):
+        if not args.prefix and any(name.endswith(suffix) for suffix in args.ignore):
             continue
         known = digest in validated.get(name, set())
         print(f"{'OK  ' if known else 'FAIL'} {digest}  {name}")

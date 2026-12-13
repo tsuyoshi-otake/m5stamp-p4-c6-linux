@@ -242,6 +242,7 @@ reattach() {
 
 # After an eject the image goes back to the host; an import made while the
 # host owns the LUN never took it away.
+DONE_FILE=/run/.boot-done
 REQUEST=/run/.boot-request
 STAGED=/run/.boot-staged
 RESERVE=/run/.boot-reserve
@@ -478,9 +479,9 @@ txpw_watch() {
 	read -r ti 2>/dev/null < "$TXPW_NET/ifindex"
 	[ -n "$ti" ] || return 0
 	td=""
-	[ -f "$TXPW_DONE" ] && read -r td _ 2>/dev/null < "$TXPW_DONE"
-	[ "$td" = "$ti" ] && return 0
-	tk=$ti
+	[ -f "$TXPW_DONE" ] && read -r td applied 2>/dev/null < "$TXPW_DONE"
+	[ "$td" = "$ti" ] && [ "$applied" = "$tw" ] && return 0
+	tk=$ti:$tw
 	if [ "$tk" != "$TXPW_KEY" ]; then
 		TXPW_KEY=$tk
 		TXPW_ASKS=0
@@ -493,7 +494,7 @@ txpw_watch() {
 	[ "$TXPW_ASKS" -lt 5 ] || return 0
 	TXPW_ASKS=$((TXPW_ASKS + 1))
 	TXPW_WAIT=2
-	log "Wi-Fi link up (wlan0 ifindex $tk); asking S40network for the TX power limit ($tw dBm)"
+	log "Wi-Fi link up (wlan0 ifindex $ti); asking S40network for the TX power limit ($tw dBm)"
 	[ "$TXPW_ASKS" -eq 5 ] &&
 		log "Wi-Fi TX power: the fifth request on this connection; no more until it changes"
 	( umask 022; exec "$C6_NET_CTL" apply wifi_txpower ) >/dev/null 2>&1 &
@@ -501,17 +502,11 @@ txpw_watch() {
 
 STA_WAIT=0
 sta_watch() {
-	sm=""
-	if [ -f "$C6_STATUS" ]; then
-		while IFS= read -r l; do case "$l" in mode=*) sm=${l#mode=} ;; esac; done < "$C6_STATUS"
-	fi
-	[ "$sm" = sta ] || return 0
+	[ -f /run/.sta-wait ] || return 0
 	to=""; read -r to 2>/dev/null < "$TXPW_NET/operstate"
 	[ "$to" = up ] || { STA_WAIT=0; return 0; }
-	proc_running udhcpc && return 0
 	[ "$STA_WAIT" -gt 0 ] && { STA_WAIT=$((STA_WAIT - 1)); return 0; }
 	STA_WAIT=2
-	log "Wi-Fi station associated after startup; asking S40network to acquire IPv4"
 	( umask 022; exec "$C6_NET_CTL" apply wifi_link ) >/dev/null 2>&1 &
 }
 
@@ -702,7 +697,7 @@ import_snapshot() {
 		# already committed (or the image is staged in PSRAM for the
 		# shim), so rcK must not hold this reset for the mark.
 		read_generation && [ "$CURRENT" = "$target" ] || return 1
-		echo "$target" > /run/.boot-done
+		echo "$target" > "$DONE_FILE"
 		pending_save_off
 		reboot
 		while true; do tick 60; done
@@ -714,7 +709,7 @@ import_snapshot() {
 		# rc=2: the image is in PSRAM and the shim writes it during
 		# this reboot -- safe, so drop the mark for rcK the same way.
 		read_generation && [ "$CURRENT" = "$target" ] || return 1
-		echo "$target" > /run/.boot-done
+		echo "$target" > "$DONE_FILE"
 		pending_save_off
 		reboot
 		while true; do tick 60; done

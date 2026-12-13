@@ -337,9 +337,9 @@ txpower_apply() {
 	[ "$1" = up ] || [ "$to" = up ] || return 0
 	if iw dev wlan0 set txpower limit "$((TXPW * 100))" 2>/dev/null; then
 		tg=$(iw dev wlan0 info 2>/dev/null | sed -n 's/.*txpower \([0-9]*\).*/\1/p')
-		if [ "$tg" = "$TXPW" ]; then
-			echo "${ti:--} $tg" > "$TXPW_DONE" 2>/dev/null || true
-			net_note "M3-lab: Wi-Fi TX power limit $TXPW dBm"
+		if [ -z "$tg" ] || [ "$tg" = "$TXPW" ]; then
+			echo "${ti:--} $TXPW" > "$TXPW_DONE" 2>/dev/null || true
+			net_note "M3-lab: Wi-Fi TX power limit $TXPW dBm (the C6 reports $tg dBm)"
 		else
 			echo "- $TXPW" > "$TXPW_DONE" 2>/dev/null || true
 			net_note "M3-lab: Wi-Fi TX power requested $TXPW dBm but C6 reports ${tg:-?} dBm; will retry"
@@ -623,6 +623,7 @@ c6_reinit() {
 }
 
 start() {
+	rm -f /run/.sta-wait
 	# The cmdline boots with loglevel=4, so kernel markers at KERN_INFO and
 	# below (ES_WDT, OBS) stay in dmesg only.  Console traffic at loglevel 8
 	# starves SDIO/ARP on this NOMMU target even after the quiet ESP-Hosted
@@ -824,6 +825,7 @@ start() {
 				j=$((j + 1))
 				net_tick 1
 			done
+			: > /run/.sta-wait
 			echo "M3-lab: wlan0 link status after timeout"
 			iw dev wlan0 link 2>/dev/null || true
 			ifconfig wlan0 2>/dev/null || true
@@ -936,25 +938,17 @@ net_done() {
 	echo $((_nd + 1)) > "$NET_DONE" 2>/dev/null || true
 }
 
-net_acquire() {
+net_claim() {
 	if mkdir "$NET_LOCK" 2>/dev/null; then
-		echo $$ > "$NET_LOCK/pid"
-		return 0
-	fi
-	p=""
-	read -r p 2>/dev/null < "$NET_LOCK/pid" || true
-	if [ -n "$p" ] && ! kill -0 "$p" 2>/dev/null; then
+		if echo $$ > "$NET_LOCK/pid"; then return 0; fi
 		rm -rf "$NET_LOCK"
-		if mkdir "$NET_LOCK" 2>/dev/null; then
-			echo $$ > "$NET_LOCK/pid"
-			return 0
-		fi
 	fi
 	return 1
 }
 
-# Only the process which still owns the pid file may remove the lock.  A
-# stale-owner recovery must never let an older cleanup erase its successor.
+# Never remove a successor's lock.  In particular, a stale-owner recovery
+# may create a new owner between another process's final queue check and
+# its cleanup path.
 net_owns() {
 	_net_owner=""
 	read -r _net_owner 2>/dev/null < "$NET_LOCK/pid" || true
@@ -962,6 +956,37 @@ net_owns() {
 }
 net_unlock() {
 	net_owns && rm -rf "$NET_LOCK"
+}
+
+net_acquire() {
+	_net_guard="$NET_LOCK.guard"
+	# The guard is held for a few builtins only, so a contender retries
+	# briefly instead of reporting a free lock as busy.  A guard that
+	# outlasts the retries was abandoned (its holder was killed).
+	_net_try=0
+	until mkdir "$_net_guard" 2>/dev/null; do
+		_net_try=$((_net_try + 1))
+		[ "$_net_try" -lt 20 ] || return 1
+	done
+	_net_claimed=1
+	if [ ! -d /run/.c6-stock.lock ]; then
+		if net_claim; then
+			_net_claimed=0
+		else
+			p=""
+			read -r p 2>/dev/null < "$NET_LOCK/pid" || true
+			case "$p" in
+				''|0|0*|*[!0-9]*) ;;
+				*) if ! kill -0 "$p" 2>/dev/null; then
+					rm -rf "$NET_LOCK"
+					net_claim && _net_claimed=0
+				fi ;;
+			esac
+		fi
+	fi
+	# A failed guard cleanup is safe but prevents subsequent acquisitions.
+	rmdir "$_net_guard" 2>/dev/null || true
+	return "$_net_claimed"
 }
 
 # Run the actions for one batch of queued request tokens.  Unknown keys are
@@ -1049,8 +1074,8 @@ net_dispatch() {
 				done
 				txpower_apply live "$tf" ;;
 			wifi_link)
-				if sta_authorized && ! proc_running udhcpc; then
-					if run_dhcp; then sync_time; else dhcp_failed; fi
+				if [ -f /run/.sta-wait ] && sta_authorized && ! proc_running udhcpc; then
+					if run_dhcp; then rm -f /run/.sta-wait; sync_time; else dhcp_failed; fi
 					ssh_restart
 				fi ;;
 			channel)
@@ -1100,35 +1125,64 @@ net_dispatch() {
 	return 0
 }
 
+net_queued() {
+	for q in "$NET_PENDING" "$NET_PENDING".req.*; do
+		[ -s "$q" ] && return 0
+	done
+	return 1
+}
+
 net_apply() {
-	case " $* " in
-		*" full "*) echo full > "$NET_PENDING" ;;
-		*) echo "$*" >> "$NET_PENDING" ;;
-	esac
+	# Publish only complete requests. A new writer never opens a file
+	# already being drained, even when it arrives during net_dispatch.
+	[ "$#" -gt 0 ] || return 0
+	ns=0
+	while [ -e "$NET_PENDING.req.$$.$ns" ]; do ns=$((ns + 1)); done
+	if ! echo "$*" > "$NET_PENDING.tmp.$$" ||
+	   ! mv -f "$NET_PENDING.tmp.$$" "$NET_PENDING.req.$$.$ns"; then
+		echo "cannot queue network settings" >&2
+		return 1
+	fi
 	# The holder may already be past its last pending check; retry once so a
 	# just-released lock is picked up instead of stranding our queued keys.
 	if ! net_acquire; then
 		net_tick 1
-		net_acquire || return 0
+		if ! net_acquire; then
+			# Not silent: with an abandoned guard nothing would ever
+			# drain the queue, and only a reboot clears it.
+			[ -d "$NET_LOCK.guard" ] && [ ! -d "$NET_LOCK" ] &&
+				net_note "M3-lab: network apply blocked by an abandoned lock guard ($NET_LOCK.guard); reboot to clear it"
+			return 0
+		fi
 	fi
+	net_drain
+	return 0
+}
+
+# Drain the queued requests and give the lock back.  The caller holds it.
+net_drain() {
 	rounds=0
 	while :; do
 		passes=0
-		while [ -s "$NET_PENDING" ] && [ "$passes" -lt 5 ]; do
+		while net_queued && [ "$passes" -lt 5 ]; do
 			passes=$((passes + 1))
+			set -- "$NET_PENDING" "$NET_PENDING".req.*
 			reqs=""
-			while IFS= read -r l || [ -n "$l" ]; do
-				reqs="$reqs $l"
-			done < "$NET_PENDING"
-			rm -f "$NET_PENDING"
-			net_dispatch $reqs
+			for q do
+				[ -s "$q" ] || continue
+				while IFS= read -r l || [ -n "$l" ]; do
+					reqs="$reqs $l"
+				done < "$q"
+			done
+			net_dispatch $reqs || { net_unlock; return 1; }
+			rm -f "$@" || { net_unlock; return 1; }
 		done
 		net_unlock
 		net_done
 		# A request written between the last drain and the unlock had no
 		# holder to drain it; pick it up ourselves.  If another requester
 		# already holds the lock it drains the file instead.
-		[ -s "$NET_PENDING" ] || break
+		net_queued || break
 		rounds=$((rounds + 1))
 		[ "$rounds" -ge 4 ] && break
 		net_acquire || break
@@ -1136,22 +1190,40 @@ net_apply() {
 	return 0
 }
 
+# start and stop hold the lock too, so an apply that arrives meanwhile only
+# queues its keys.  Hand the lock on to them instead of stranding them.
+net_release() {
+	trap - EXIT
+	if net_queued; then
+		net_drain
+	else
+		net_unlock
+	fi
+}
+
 [ -p "$NET_TICK_FIFO" ] || mkfifo -m 600 "$NET_TICK_FIFO" 2>/dev/null || true
 
 case "${1:-start}" in
 	start)
+		net_acquire || exit 1
+		trap net_unlock EXIT
 		# This script replaces Buildroot's S40network, whose "ifup -a" was
 		# the only thing bringing up lo: without it 127.0.0.1 is missing
 		# and a bind or connect to localhost fails with EADDRNOTAVAIL.
 		ifconfig lo 127.0.0.1 netmask 255.0.0.0 up 2>/dev/null || true
-		start ;;
+		start
+		net_release ;;
 	stop)
+		rm -f /run/.sta-wait
+		net_acquire || exit 1
+		trap net_unlock EXIT
 		stop_udhcpd
 		stop_wpa
 		sig_if_running udhcpc TERM
 		ifconfig wlan0 down 2>/dev/null || true
 		rm -rf /var/run/wpa_supplicant* 2>/dev/null || true
 		net_status "STOPPED" "none" "none" "none" "none" "none"
+		net_release
 		;;
 	reload|restart)
 		net_apply full

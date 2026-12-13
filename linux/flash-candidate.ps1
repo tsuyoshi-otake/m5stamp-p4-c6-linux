@@ -275,16 +275,16 @@ $readArgs = @(
 & $PythonPath @readArgs | Out-Null
 $currentDtb = @{ Board = $null; Model = $null }
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $flashDtbPath -PathType Leaf) -or
-	(Get-Item -LiteralPath $flashDtbPath).Length -ne [Convert]::ToInt32($dtbBytes, 16)) {
+	(Get-Item -LiteralPath $flashDtbPath).Length -ne [int]$dtbBytes) {
 	Remove-Item -LiteralPath $flashDtbPath -Force -ErrorAction SilentlyContinue
 	throw "Could not read the complete current DTB; no write was attempted."
 }
 if ($LASTEXITCODE -eq 0) {
 	$currentDtb = Get-DtbInfo $flashDtbPath
 }
-$isBlankDtb = (([System.IO.File]::ReadAllBytes($flashDtbPath) | Where-Object { $_ -ne 0xff }).Count -eq 0)
+$isBlankDtb = (-not ([System.IO.File]::ReadAllBytes($flashDtbPath) | Where-Object { $_ -ne 0xff } | Select-Object -First 1 | Measure-Object).Count)
 Remove-Item -LiteralPath $flashDtbPath -Force -ErrorAction SilentlyContinue
-if ($currentDtb.Model) {
+if ($currentDtb.Board) {
 	Write-Host "  current DTB in flash: $($currentDtb.Model)"
 } else {
 	if (-not ($InitialInstall -and $stockPath -and $isBlankDtb)) { throw "Current DTB is unrecognized. Use -InitialInstall with a verified -StockReadback only for a deliberately blank factory flash." }
