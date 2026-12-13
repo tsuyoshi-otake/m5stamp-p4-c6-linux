@@ -43,7 +43,10 @@ if (-not $AllowCandidateWrite) {
 	throw "Refusing temporary OTA-host write. Re-run with -AllowCandidateWrite after reviewing the recovery procedure."
 }
 
-$artifactRoot = (Resolve-Path -LiteralPath $ArtifactsDirectory).Path
+# Normalize both sides of the containment check. The TEMP prefix may
+# use an 8.3 alias even when Join-Path returns the long directory name.
+$artifactRoot = [System.IO.Path]::GetFullPath((Resolve-Path -LiteralPath $ArtifactsDirectory).Path).TrimEnd('\','/')
+
 $stockPath = (Resolve-Path -LiteralPath $StockReadback).Path
 $manifestPath = Join-Path $artifactRoot "ota-host-manifest.json"
 $manifest = $null
@@ -58,6 +61,9 @@ if (Test-Path -LiteralPath $manifestPath -PathType Leaf) {
 # Stamp=42).  A bare staging directory has neither marker and stays stamp-p4.
 if (-not $PSBoundParameters.ContainsKey("Board")) {
 	$Board = if ($manifest) { [string]$manifest.board } else { "stamp-p4" }
+	if (-not $manifest -and -not (Test-Path -LiteralPath (Join-Path $artifactRoot "project/sdkconfig.defaults"))) {
+		throw "Specify -Board for legacy flat artifacts without a manifest."
+	}
 	if (Test-Path -LiteralPath (Join-Path $artifactRoot "project/components/tab5_c6_power") -PathType Container) {
 		$Board = "tab5"
 	} else {
