@@ -308,6 +308,7 @@ txpower_want() {
 txpower_apply() {
 	if [ "$1" = pre ]; then
 		txpower_want "$2" quiet
+		{ [ -n "$TXPW" ] && echo "$TXPW"; } > "$TXPW_RUN" 2>/dev/null || true
 		[ -n "$TXPW" ] || return 0
 		iw dev wlan0 set txpower limit "$((TXPW * 100))" 2>/dev/null ||
 			echo "M3-lab: could not set the Wi-Fi TX power limit before the scan ($TXPW dBm)"
@@ -336,8 +337,13 @@ txpower_apply() {
 	[ "$1" = up ] || [ "$to" = up ] || return 0
 	if iw dev wlan0 set txpower limit "$((TXPW * 100))" 2>/dev/null; then
 		tg=$(iw dev wlan0 info 2>/dev/null | sed -n 's/.*txpower \([0-9]*\).*/\1/p')
-		echo "${ti:--} $TXPW" > "$TXPW_DONE" 2>/dev/null || true
-		net_note "M3-lab: Wi-Fi TX power limit $TXPW dBm (the C6 reports ${tg:-?} dBm)"
+		if [ "$tg" = "$TXPW" ]; then
+			echo "${ti:--} $tg" > "$TXPW_DONE" 2>/dev/null || true
+			net_note "M3-lab: Wi-Fi TX power limit $TXPW dBm"
+		else
+			echo "- $TXPW" > "$TXPW_DONE" 2>/dev/null || true
+			net_note "M3-lab: Wi-Fi TX power requested $TXPW dBm but C6 reports ${tg:-?} dBm; will retry"
+		fi
 	else
 		net_note "M3-lab: could not set the Wi-Fi TX power limit ($TXPW dBm)"
 	fi
@@ -771,13 +777,18 @@ start() {
 						touch /run/udhcpd.leases
 						respawn -- udhcpd -f -S /etc/udhcpd.conf >/dev/null 2>&1 &
 						echo $! > "$UDHCPD_SUP"
-						echo "M3-lab: udhcpd started on wlan0 (192.168.4.1)"
+					net_tick 1
+					if proc_running udhcpd; then echo "M3-lab: udhcpd ready on wlan0 (192.168.4.1)"; else echo "M3-lab: udhcpd launch requested but not ready"; fi
 					else
 						echo "M3-lab: udhcpd not found"
 					fi
 					echo "M3-lab: SoftAP started (SSID: ${AP_SSID:-m5}, IP: 192.168.4.1)"
 					ssh_restart
-					net_status "AP_ACTIVE" "192.168.4.1" "255.255.255.0" "192.168.4.1" "${AP_SSID:-m5}" "ap"
+					if proc_running udhcpd; then
+						net_status "AP_ACTIVE" "192.168.4.1" "255.255.255.0" "192.168.4.1" "${AP_SSID:-m5}" "ap"
+					else
+						net_status "AP_DHCP_FAILED" "192.168.4.1" "255.255.255.0" "192.168.4.1" "${AP_SSID:-m5}" "ap"
+					fi
 				else
 					echo "M3-lab: SoftAP FAILED: $AP_WHY"
 					ssh_restart
@@ -942,6 +953,17 @@ net_acquire() {
 	return 1
 }
 
+# Only the process which still owns the pid file may remove the lock.  A
+# stale-owner recovery must never let an older cleanup erase its successor.
+net_owns() {
+	_net_owner=""
+	read -r _net_owner 2>/dev/null < "$NET_LOCK/pid" || true
+	[ "$_net_owner" = "$$" ]
+}
+net_unlock() {
+	net_owns && rm -rf "$NET_LOCK"
+}
+
 # Run the actions for one batch of queued request tokens.  Unknown keys are
 # never ignored: they get the full restart (#39).
 net_dispatch() {
@@ -951,7 +973,7 @@ net_dispatch() {
 		case "$k" in
 			full|wifi_mode)
 				full=1 ;;
-			ssh_password_auth|sdio_mhz|watchdog)
+			ssh_password_auth|sdio_mhz|watchdog|lp_core|lp_program|lp_period|deepsleep)
 				net_note "ES_CONFIG: $k= changed; applies at the next boot" ;;
 			maxcpus)
 				# Nothing reads it: the CPU count is built into the image.
@@ -1026,6 +1048,11 @@ net_dispatch() {
 					[ -f "$f" ] && { tf=$f; break; }
 				done
 				txpower_apply live "$tf" ;;
+			wifi_link)
+				if sta_authorized && ! proc_running udhcpc; then
+					if run_dhcp; then sync_time; else dhcp_failed; fi
+					ssh_restart
+				fi ;;
 			channel)
 				# A different SoftAP frequency means rebuilding the AP;
 				# in station mode the key is unused.
@@ -1096,7 +1123,7 @@ net_apply() {
 			rm -f "$NET_PENDING"
 			net_dispatch $reqs
 		done
-		rm -rf "$NET_LOCK"
+		net_unlock
 		net_done
 		# A request written between the last drain and the unlock had no
 		# holder to drain it; pick it up ourselves.  If another requester

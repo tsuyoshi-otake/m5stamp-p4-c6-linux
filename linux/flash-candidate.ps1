@@ -42,7 +42,9 @@ param(
 
 	# SHA-256 of this board's stock 16 MiB readback.  The default follows the
 	# detected or given board; an explicit value always wins.
-	[string] $ExpectedStockSha256
+	[string] $ExpectedStockSha256,
+
+	[switch] $InitialInstall
 )
 
 # Stock readback hashes kept per board (same table as
@@ -123,6 +125,18 @@ function Assert-File([string] $Name, [UInt32] $MaxBytes) {
 	return $path
 }
 
+function Read-ArtifactSums([string] $Root) {
+	$sumsPath = Join-Path $Root "SHA256SUMS.txt"
+	if (-not (Test-Path -LiteralPath $sumsPath -PathType Leaf)) { throw "Missing artifact manifest: $sumsPath" }
+	$sums = @{}
+	foreach ($line in [System.IO.File]::ReadAllLines($sumsPath)) {
+		if ($line -notmatch '^([0-9a-fA-F]{64})  ([A-Za-z0-9._-]+)$') { throw "Invalid checksum line in $sumsPath" }
+		if ($sums.ContainsKey($matches[2])) { throw "Duplicate checksum entry: $($matches[2])" }
+		$sums[$matches[2]] = $matches[1].ToLowerInvariant()
+	}
+	return $sums
+}
+
 if ($StockReadback) {
 	$stockPath = (Resolve-Path -LiteralPath $StockReadback).Path
 	if ((Get-Item -LiteralPath $stockPath).Length -ne 0x1000000) {
@@ -148,14 +162,18 @@ if ($WriteBoot) {
 	$artifacts += @{ Address = "0xf40000"; Name = "boot.img"; Max = 0x40000 }
 }
 $paths = @{}
+$artifactSums = Read-ArtifactSums $artifactRoot
 foreach ($artifact in $artifacts) {
 	$paths[$artifact.Name] = Assert-File $artifact.Name $artifact.Max
+	if (-not $artifactSums.ContainsKey($artifact.Name)) { throw "Artifact manifest omits $($artifact.Name)" }
+	if ((Get-Sha256 $paths[$artifact.Name]) -ne $artifactSums[$artifact.Name]) { throw "Artifact checksum mismatch: $($artifact.Name)" }
 }
 
 # The artifact DTB names its board in the FDT model/compatible strings; an
 # explicit -Board that disagrees stops the write before esptool runs.
 $dtbInfo = Get-DtbInfo $paths[$dtbName]
-if ($dtbInfo.Board -and $dtbInfo.Board -ne $Board) {
+if (-not $dtbInfo.Board) { throw "Cannot identify the board in distribution DTB $dtbName. Not writing." }
+if ($dtbInfo.Board -ne $Board) {
 	throw "Artifacts are for board '$($dtbInfo.Board)' ($($dtbInfo.Model)) but -Board says '$Board'. Not writing."
 }
 
@@ -213,6 +231,11 @@ if ($NoReset) {
 }
 Write-Host "  C6 write: none (COM10 is the P4 module USB-C path)"
 
+if (-not $PSCmdlet.ShouldProcess($Port, "read and flash $Board P4")) {
+	Write-Host "No hardware operation performed."
+	return
+}
+
 $chipArgs = @(
 	"-m", "esptool", "--chip", "esp32p4", "--port", $Port,
 	"--baud", "460800", "--before", "default_reset", "--after", "no_reset",
@@ -251,14 +274,21 @@ $readArgs = @(
 )
 & $PythonPath @readArgs | Out-Null
 $currentDtb = @{ Board = $null; Model = $null }
-if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $flashDtbPath -PathType Leaf)) {
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $flashDtbPath -PathType Leaf) -or
+	(Get-Item -LiteralPath $flashDtbPath).Length -ne [Convert]::ToInt32($dtbBytes, 16)) {
+	Remove-Item -LiteralPath $flashDtbPath -Force -ErrorAction SilentlyContinue
+	throw "Could not read the complete current DTB; no write was attempted."
+}
+if ($LASTEXITCODE -eq 0) {
 	$currentDtb = Get-DtbInfo $flashDtbPath
 }
+$isBlankDtb = (([System.IO.File]::ReadAllBytes($flashDtbPath) | Where-Object { $_ -ne 0xff }).Count -eq 0)
 Remove-Item -LiteralPath $flashDtbPath -Force -ErrorAction SilentlyContinue
 if ($currentDtb.Model) {
 	Write-Host "  current DTB in flash: $($currentDtb.Model)"
 } else {
-	Write-Host "  current DTB in flash: unreadable or blank (first write?)"
+	if (-not ($InitialInstall -and $stockPath -and $isBlankDtb)) { throw "Current DTB is unrecognized. Use -InitialInstall with a verified -StockReadback only for a deliberately blank factory flash." }
+	Write-Host "  current DTB in flash: erased; approved initial install"
 }
 if ($currentDtb.Board -and $currentDtb.Board -ne $Board -and -not $AllowBoardChange) {
 	throw "This port last ran $($currentDtb.Model) ($($currentDtb.Board)) but the artifacts are for $Board. Pass -AllowBoardChange only when switching boards on purpose."

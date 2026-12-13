@@ -1,0 +1,28 @@
+Subject: USB mass storage: expose the backing write sequence for snapshots
+
+--- a/drivers/usb/gadget/function/f_mass_storage.c
++++ b/drivers/usb/gadget/function/f_mass_storage.c
+@@ -738,3 +738,10 @@
++/* The gadget has a single backing writer. Odd while a write is active.
++ * A conservative extra rescan for another LUN is harmless. */
++static unsigned int write_seq;
++module_param(write_seq, uint, 0444);
++MODULE_PARM_DESC(write_seq, "Backing file write sequence");
++static DEFINE_MUTEX(backing_write_mutex);
++
+ static int do_write(struct fsg_common *common)
+ {
+ 	struct fsg_lun		*curlun = common->curlun;
+@@ -882,6 +889,12 @@
+ 		/* Perform the write */
+ 		file_offset_tmp = file_offset;
++		mutex_lock(&backing_write_mutex);
++		WRITE_ONCE(write_seq, write_seq + 1);
++		smp_mb();
+ 		nwritten = kernel_write(curlun->filp, bh->buf, amount,
+ 				&file_offset_tmp);
++		smp_mb();
++		WRITE_ONCE(write_seq, write_seq + 1);
++		mutex_unlock(&backing_write_mutex);
+ 		VLDBG(curlun, "file write %u @ %llu -> %d\n", amount,
+ 				(unsigned long long)file_offset, (int)nwritten);

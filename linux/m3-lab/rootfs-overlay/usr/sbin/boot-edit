@@ -19,7 +19,11 @@ BOOT_IMG="${BOOT_IMG:-/tmp/boot.img}"
 UDC_ROOT="${RUN_SYSTEM_CLASS_UDC_ROOT:-/sys/class/udc}"
 RUN_DIR="${BOOT_EDIT_RUN_DIR:-/run}"
 FLASH_HASH_FILE="$RUN_DIR/.boot-flash-md5"
-LOCK="$RUN_DIR/.boot-edit.lock"
+if [ -r /usr/lib/board/boot-lock.sh ]; then
+	. /usr/lib/board/boot-lock.sh
+else
+	. "${0%/*}/../lib/board/boot-lock.sh"
+fi
 # Next to the image, so the final rename stays inside one filesystem.
 WORK="${BOOT_IMG%/*}/.boot-edit.$$"
 SAVE_WAIT="${BOOT_EDIT_SAVE_WAIT:-20}"
@@ -80,29 +84,25 @@ for c in "$UDC_ROOT"/*; do
 done
 
 umask 077
-if ! mkdir "$LOCK" 2>/dev/null; then
-	# A lock whose owner is gone (killed before its cleanup) is stale.
-	owner=""
-	[ -f "$LOCK/pid" ] && read -r owner < "$LOCK/pid"
-	if [ -n "$owner" ] && kill -0 "$owner" 2>/dev/null; then
-		die "another boot-edit is running (pid $owner)"
-	fi
-	rm -rf "$LOCK"
-	mkdir "$LOCK" 2>/dev/null || die "another boot-edit is running"
-fi
-echo "$$" > "$LOCK/pid"
 MOUNTED=0
 cleanup() {
 	[ "$MOUNTED" -eq 1 ] && umount "$WORK/mnt" 2>/dev/null
-	rm -rf "$WORK" "$LOCK"
+	[ -n "$keep" ] || rm -rf "$WORK"
+	drop_drive
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
 mkdir -p "$WORK/mnt" || die "could not create $WORK"
+take_drive || die "another boot-edit or m5-config is running"
+generation || die "cannot read generation"
+origin_gen=$GEN
 cp -f "$BOOT_IMG" "$WORK/img" || die "no room in /tmp for a working copy"
 
 # Reads never write, so a look at the drive cannot change the image.
+img_hash "$WORK/img" || die "cannot hash working copy"
+origin_hash=$HASH
+drop_drive
 opts="loop,ro"
 case "$mode" in
 	edit|put|rm) opts="loop,rw,noatime,umask=0077" ;;
@@ -132,6 +132,11 @@ esac
 
 img_hash "$WORK/img" || die "could not hash the working copy; nothing was changed"
 new=$HASH
+keep=1
+take_drive || die "another boot-edit is saving; working copy retained at $WORK/img"
+generation && [ "$GEN" = "$origin_gen" ] && img_hash "$BOOT_IMG" && [ "$HASH" = "$origin_hash" ] ||
+	die "drive changed; working copy retained at $WORK/img"
+keep=""
 img_hash "$BOOT_IMG" || die "could not hash $BOOT_IMG; nothing was changed"
 if [ "$new" = "$HASH" ]; then
 	echo "boot-edit: no change"
@@ -140,7 +145,8 @@ fi
 
 # Same directory, so the rename is atomic: bootsyncd copies either the old
 # image or the new one, never half of each.
-mv -f "$WORK/img" "$BOOT_IMG" || die "could not replace $BOOT_IMG"
+publish_image "$WORK/img" || die "could not replace $BOOT_IMG"
+drop_drive
 echo "boot-edit: changed; waiting for bootsync to save it to flash"
 
 i=0
@@ -148,7 +154,7 @@ while [ "$i" -lt "$SAVE_WAIT" ]; do
 	sleep 1
 	saved=""
 	[ -f "$FLASH_HASH_FILE" ] && read -r saved < "$FLASH_HASH_FILE"
-	if [ "$saved" = "$new" ]; then
+	if save_result "$saved"; then
 		echo "boot-edit: saved to flash"
 		exit 0
 	fi

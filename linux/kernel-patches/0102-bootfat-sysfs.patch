@@ -69,7 +69,7 @@ index 1111111..2222222 100644
 +
 +	if (of_chosen &&
 +	    !of_property_read_string(of_chosen, "m5stack,bootfat", &name) &&
-+	    (!strcmp(name, "valid") || !strcmp(name, "blank")))
++	    (!strcmp(name, "valid") || !strcmp(name, "blank") || !strcmp(name, "erased") || !strcmp(name, "failed") || !strcmp(name, "legacy")))
 +		strscpy(bootfat_state, name, sizeof(bootfat_state));
 +	if (!kobj)
 +		kobj = kobject_create_and_add("board", kernel_kobj);

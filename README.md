@@ -73,6 +73,17 @@ The C6 on the Stamp AddOn has no USB port of its own; it is updated over the SDI
 
 `tools/readback-c6-ng.ps1` reads the C6 flash through a C6 programmer port, if you have one wired, so the original C6 firmware can be kept. The SDIO update path was used during bring-up (`linux/tests/wlan0-regression-bisect-2026-08-12.md`); it is not part of the release workflow.
 
+### Choosing a P4 flash method
+
+For an already A/B-initialized board, unpack the release ZIP and run
+`flash-candidate.ps1 -AllowCandidateWrite` **without** `-WriteBoot`: it keeps
+both configuration slots and A/B metadata. Back up the 16 MiB P4 flash and
+boot-drive files first; do not publish those backups. `-WriteBoot`, a manual
+`boot.img` write, and the 16 MiB monolithic image replace configuration data
+and reset A/B selection. Use them only for first installation, migration, or
+intentional recovery; then verify boot and restored configuration. `-WhatIf`
+does local validation only and never opens the serial port.
+
 ## Security Design
 
 The release images are set up as a development board. The security model (#60–#62) is:
@@ -364,6 +375,8 @@ the DTB already in flash so writing a Stamp-P4 image over a board that last
 ran Tab5 stops unless you pass `-AllowBoardChange`.
 
 #### Option C: Manual Multi-Partition Flash
+> **Destructive:** this writes `boot.img` and clears A/B metadata; it is not a
+> settings-preserving update.
 ```bash
 esptool.py --chip esp32p4 --port COM10 --baud 460800 \
     --before default_reset --after no_reset write_flash -z \

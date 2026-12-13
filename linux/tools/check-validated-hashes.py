@@ -17,11 +17,18 @@ HASH_LINE = re.compile(r"\b([0-9a-f]{64})\b[ \t*`]+([A-Za-z0-9._-]+)")
 
 
 def read_sums(path: Path) -> dict[str, str]:
-    sums = {}
-    for line in path.read_text(encoding="ascii").splitlines():
+    sums: dict[str, str] = {}
+    lines = path.read_text(encoding="ascii").splitlines()
+    if not lines:
+        raise ValueError("checksum list is empty")
+    for line in lines:
         match = re.fullmatch(r"([0-9a-f]{64})  (\S+)", line.strip())
-        if match:
-            sums[match.group(2)] = match.group(1)
+        if not match:
+            raise ValueError(f"invalid checksum line: {line!r}")
+        name, digest = match.group(2), match.group(1)
+        if name in sums:
+            raise ValueError(f"duplicate checksum entry: {name}")
+        sums[name] = digest
     return sums
 
 
@@ -40,12 +47,16 @@ def main() -> int:
         for digest, name in HASH_LINE.findall(record.read_text(encoding="utf-8")):
             validated.setdefault(name, set()).add(digest)
 
+    try:
+        sums = read_sums(args.sums)
+    except (OSError, UnicodeError, ValueError) as exc:
+        print(f"invalid release checksum list: {exc}", file=sys.stderr)
+        return 1
     failed = False
-    for name, digest in sorted(read_sums(args.sums).items()):
+    for name, digest in sorted(sums.items()):
         if any(name.endswith(suffix) for suffix in args.ignore):
             continue
-        # Match by hash too: the record may name the unpacked file.
-        known = digest in validated.get(name, set()) or any(digest in v for v in validated.values())
+        known = digest in validated.get(name, set())
         print(f"{'OK  ' if known else 'FAIL'} {digest}  {name}")
         failed |= not known
     if failed:

@@ -35,7 +35,11 @@ ETC_BOARD="${M5CFG_ETC_BOARD:-/etc/board}"
 BOOT_MNT="${M5CFG_BOOT_MNT:-/boot}"
 HOME_M5="${M5CFG_HOME_M5:-/home/m5}"
 HOME_ROOT="${M5CFG_HOME_ROOT:-/root}"
-LOCK="$RUN_DIR/.m5-config.lock"
+if [ -r /usr/lib/board/boot-lock.sh ]; then
+	. /usr/lib/board/boot-lock.sh
+else
+	. "${0%/*}/../lib/board/boot-lock.sh"
+fi
 WORK_IMG="$PUB_DIR/.m5cfg-img.$$"
 MNT="$RUN_DIR/.m5cfg-mnt.$$"
 # bootsyncd and S40network count the saves they have dealt with in
@@ -45,6 +49,7 @@ APPLY_DONE="$RUN_DIR/.netapply.done"
 APPLY_WAIT="${M5CFG_APPLY_WAIT:-10}"
 _AWAIT=0
 CR=$(printf '\r')
+BOM=$(printf '\357\273\277')
 # A newline inside quotes: $(printf '\n') would be stripped to empty.
 NL='
 '
@@ -64,7 +69,7 @@ key_file() { # -> KF
 	esac
 }
 key_secret() {
-	case "$1" in password|root_password) return 0 ;; *) return 1 ;; esac
+	case "$1" in wifi_psk|password|root_password) return 0 ;; *) return 1 ;; esac
 }
 key_unset_ok() {
 	case "$1" in password|root_password) return 1 ;; *) return 0 ;; esac
@@ -142,8 +147,10 @@ eff_file() { # -> EFF
 # optional blanks, "=" -- the same shape conf_get matches, so a
 # "#key=..." comment never counts.
 is_key_line() {
-	case "$1" in *=*) ;; *) return 1 ;; esac
-	_k=${1%%=*}
+	_line=$1
+	case "$_line" in "$BOM"*) _line=${_line#"$BOM"} ;; esac
+	case "$_line" in *=*) ;; *) return 1 ;; esac
+	_k=${_line%%=*}
 	case "$_k" in ''|'#'*|*\ *#*|*'	'#*) return 1 ;; esac
 	while :; do
 		case "$_k" in
@@ -365,23 +372,17 @@ validate() { # $1 key, $2 value
 }
 
 # -------------------------------------------------------- key editing ----
-# These run inside the mounted working copy ($MNT).  Only the first
-# "key=" line is touched; every other byte (comments, order, CRLF on
-# other lines, indentation) is copied through unchanged.  On the
-# replaced line itself the leading blanks are kept, and the CR is kept
-# when the original line had one (Stamp users edit these files with
-# Notepad); an appended line uses a plain LF.
+# These run inside the mounted working copy ($MNT).  The first valid
+# definition wins when reading, so an edit keeps that definition and
+# removes later duplicates.  Comments, order, CRLF on other lines and
+# indentation are copied through unchanged.
 
-# Remove the first line that sets $2 in file $1 (builtins only).
+# Remove every line that sets $2 in file $1 (builtins only), so a stale
+# duplicate cannot revive a setting after its effective definition is gone.
 editor_del() {
-	_d_done=0
 	{
 		while IFS= read -r _l || [ -n "$_l" ]; do
-			if [ "$_d_done" -eq 0 ] && is_key_line "$_l" "$2"; then
-				_d_done=1
-			else
-				printf '%s\n' "$_l"
-			fi
+			is_key_line "$_l" "$2" || printf '%s\n' "$_l"
 		done
 	} < "$1" > "$1.new" || { rm -f "$1.new"; return 1; }
 	mv -f "$1.new" "$1"
@@ -393,7 +394,10 @@ editor_set() {
 	_s_done=0
 	{
 		while IFS= read -r _l || [ -n "$_l" ]; do
-			if [ "$_s_done" -eq 0 ] && is_key_line "$_l" "$2"; then
+			if is_key_line "$_l" "$2"; then
+				[ "$_s_done" -eq 0 ] || continue
+				_bom=""
+				case "$_l" in "$BOM"*) _bom=$BOM; _l=${_l#"$BOM"} ;; esac
 				# the leading blanks of the original line
 				_kk=${_l%%=*}
 				while :; do
@@ -407,7 +411,7 @@ editor_set() {
 					*"$CR") _eol=$CR ;;   # keep a CRLF line ending
 					*) _eol="" ;;
 				esac
-				printf '%s%s\n' "$_indent$2=$3" "$_eol"
+				printf '%s%s%s\n' "$_bom$_indent$2=$3" "$_eol"
 				_s_done=1
 			else
 				printf '%s\n' "$_l"
@@ -463,19 +467,38 @@ lun_file() { # -> LF
 # tty -- those belong to the session teardown below.
 _drive_clean() {
 	umount "$MNT" 2>/dev/null
-	rm -rf "$MNT" "$WORK_IMG" "$LOCK"
-	# The rm is an exec and can be refused for want of memory (seen on
-	# B64 right after a save, while the change was being applied).  The
-	# lock dir then stays, and with the pid of a menu that is still up
-	# in it, that menu's own next save was turned away as "another
-	# m5-config is running".  Emptying the pid file takes no exec and
-	# marks the lock stale: the next save, ours or anyone's, takes it.
-	if [ -d "$LOCK" ]; then echo 2>/dev/null > "$LOCK/pid"; fi
+	rm -rf "$MNT" "$WORK_IMG"
+	drop_drive
+	if [ "$reserved" = 1 ]; then
+		rm -f "$RUN_DIR/.boot-reserve/ready" "$RUN_DIR/.boot-reserve/pid"
+		rmdir "$RUN_DIR/.boot-reserve"
+		reserved=""
+	fi
 }
-
-# _cleanup: session teardown, runs once at session end (EXIT trap or
-# the signal handler).  _drive_clean is in it too so a signal in the
-# middle of a save still drops the mount and the lock dir.
+drive_available() {
+	if lun_file; then
+		_b=""
+		read -r _b < "$LF" || return 1
+		[ -z "$_b" ]
+	else
+		for _u in "$UDC_ROOT"/*; do [ ! -e "$_u" ] || return 1; done
+	fi
+}
+reserve_drive() {
+	lun_file || { drive_available; return; }
+	[ -f "$RUN_DIR/.bootsync-ready" ] || { drive_available; return; }
+	mkdir "$RUN_DIR/.boot-reserve" || return 1
+	reserved=1
+	echo "$$" > "$RUN_DIR/.boot-reserve/pid" || return 1
+	echo "m5-config: safely eject the drive on the PC to continue" >&2
+	_wait=0
+	while [ "$_wait" -lt 30 ]; do
+		[ -f "$RUN_DIR/.boot-reserve/ready" ] && drive_available && return 0
+		sleep 1 || return 1
+		_wait=$((_wait + 1))
+	done
+	return 1
+}
 _cleanup() {
 	trap - EXIT HUP INT TERM
 	[ "$_pal_on" = 1 ] && _pal_restore
@@ -517,7 +540,8 @@ _uptime() {
 # whatever the caller runs next ("Segmentation fault" on the console).
 # The count in APPLY_DONE moves when that work is over -- S40network moves
 # it at the end of an apply, bootsyncd when there was nothing to apply.
-# Builtins only: a sleep here would be one more program in the way.
+# Builtins only: a sleep here would be one more program in the way
+# (usleep is not one -- see _nap).
 #
 # The menu does not wait: it stays up and starts nothing by itself.
 _apply_wait() {
@@ -529,10 +553,13 @@ _apply_wait() {
 		_apply_count
 		if [ "$AC" != "$_ac0" ]; then
 			# The one that counted is on its way out; let it go.
-			_sp=0
-			while [ "$_sp" -lt 600 ]; do _sp=$((_sp + 1)); done
+			_nap 1 || {
+				_sp=0
+				while [ "$_sp" -lt 600 ]; do _sp=$((_sp + 1)); done
+			}
 			return 0
 		fi
+		_nap 1 || :
 		_uptime
 		[ -n "$UP" ] && [ $((UP - _aw0)) -lt "$APPLY_WAIT" ] || break
 	done
@@ -572,23 +599,14 @@ _drive_save() {
 	fi
 	[ -f "$BOOT_IMG" ] || { echo "m5-config: $BOOT_IMG is missing" >&2; return 1; }
 
-	_x mkdir "$LOCK" 2>/dev/null || {
-		[ "$?" = 4 ] && {
-			echo "m5-config: busy (low memory); nothing was changed" >&2
-			return 1; }
-		_p=""
-		[ -f "$LOCK/pid" ] && read -r _p < "$LOCK/pid"
-		if [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null; then
-			echo "m5-config: another m5-config is running (pid $_p)" >&2
-			return 1
-		fi
-		rm -rf "$LOCK"
-		mkdir "$LOCK" 2>/dev/null || { echo "m5-config: could not lock" >&2; return 1; }
-	}
-	echo $$ > "$LOCK/pid" 2>/dev/null
 	trap _cleanup EXIT
 	trap '_cleanup; exit 130' HUP INT TERM
-
+	if ! reserve_drive || ! take_drive || ! drive_available || ! generation || ! img_hash "$BOOT_IMG"; then
+		echo "m5-config: drive busy; safely eject the USB drive first" >&2
+		_drive_clean; return 1
+	fi
+	origin_gen=$GEN
+	origin_hash=$HASH
 	_x mkdir -p "$MNT" 2>/dev/null || {
 		[ "$?" = 4 ] &&
 			echo "m5-config: busy (low memory); nothing was changed" >&2
@@ -634,21 +652,11 @@ _drive_save() {
 	fi
 	_apply_count
 	_ac0=$AC
-	_x mv -f "$WORK_IMG" "$BOOT_IMG" || {
-		[ "$?" = 4 ] &&
-			echo "m5-config: busy (low memory); nothing was changed" >&2 ||
-			echo "m5-config: could not replace $BOOT_IMG" >&2
-		_drive_clean; return 1; }
-
-	# A host holding the USB drive keeps the old (already-open) image
-	# until the gadget drops it.  The eject makes the host see the new
-	# file and turns the save into an immediate eject-import; without a
-	# LUN the swap itself wakes bootsyncd's settle path.
-	lun_file && {
-		_b=""
-		read -r _b < "$LF" 2>/dev/null || true
-		[ -n "$_b" ] && echo 1 > "${LF%file}forced_eject" 2>/dev/null || true
-	}
+	if ! drive_available || ! publish_image "$WORK_IMG"; then
+		echo "m5-config: drive changed or unavailable; edit again" >&2
+		_drive_clean; return 1
+	fi
+	_drive_clean
 
 	# The save can take SAVE_WAIT seconds; on the panel the message
 	# area says what the wait is for instead of looking hung.  The
@@ -660,10 +668,10 @@ _drive_save() {
 	i=0
 	while [ "$i" -lt "$SAVE_WAIT" ]; do
 		# A denied sleep must not turn the wait into a hot loop.
-		sleep 1 2>/dev/null || _spin
+		_nap 5 || sleep 1 2>/dev/null || _spin
 		_saved=""
 		[ -f "$FLASH_HASH_FILE" ] && read -r _saved < "$FLASH_HASH_FILE"
-		if [ "$_saved" = "$new" ]; then
+		if save_result "$_saved"; then
 			echo "m5-config: saved to flash"
 			_apply_wait
 			_drive_clean
@@ -920,6 +928,7 @@ MSGTOP=18
 _trow=0 _iord=0 _tpage=0 _tkeep="" _navlabel=back _islots="" _msgrow=0 _saycol=""
 M5KEY="${M5CFG_M5_KEY:-/usr/bin/m5-key}"
 STTY="${M5CFG_STTY:-stty}"
+USLEEP="${M5CFG_USLEEP:-usleep}"
 BLEKBD="${M5CFG_BLE_KBD:-/usr/bin/ble-kbd}"
 BLEKBD_INITD="${M5CFG_BLE_INITD:-/etc/init.d/S95blekbd}"
 PROCDIR="${M5CFG_PROC:-/proc}"
@@ -1080,11 +1089,20 @@ touch_ok() {
 # the message strip -- the screen and any typed text stay put (#42).
 _busy() { msg "  busy (low memory), tap again"; }
 
-# _spin: a pure-builtin delay that paces exec retries.  hush has no
-# builtin sleep and usleep is one more flat-exec -- the very allocation
-# a low-memory panel cannot spare.  One pass of the loop takes about
-# 90 us on the ESP32-P4, so the default is about 5 s.
+# _nap N: wait N times 0.2 s without starting a program.  usleep is a
+# NOFORK BusyBox applet on the board, so this does not consume a scarce
+# NOMMU exec slot.  A failed applet is reported immediately to callers.
+_nap() {
+	_nq=0
+	while [ "$_nq" -lt "$1" ]; do
+		"$USLEEP" 200000 2>/dev/null || return 1
+		_nq=$((_nq + 1))
+	done
+}
+
+# _spin is only the bounded fallback when usleep is unavailable.
 _spin() {
+	_nap "${M5CFG_SPIN_NAPS:-25}" && return 0
 	_sp=0
 	while [ "$_sp" -lt "${M5CFG_SPIN:-60000}" ]; do _sp=$((_sp + 1)); done
 }
@@ -1094,28 +1112,29 @@ _spin() {
 # It used _spin until 2026-11-22, which made every tap and every
 # on-screen key wait more than 5 s.
 _flash() {
+	_nap 1 && return 0
 	_sp=0
 	while [ "$_sp" -lt "${M5CFG_FLASH_SPIN:-2200}" ]; do _sp=$((_sp + 1)); done
 }
 
-# _echo_off/_echo_on: termios flips with a few retries -- a transient
-# exec denial must not leave a secret field echoed or the tty raw.
-_echo_off() {
+# Retry only an unavailable/refused executable; a normal stty error such as
+# a non-terminal stdin is final and must not burn five long retry delays.
+_denied() { [ "$1" -eq 126 ] || [ "$1" -ge 127 ]; }
+_stty_retry() {
 	_ei=0
-	while [ "$_ei" -lt 5 ]; do
-		"$STTY" -echo 2>/dev/null && return 0
-		busybox stty -echo 2>/dev/null && return 0
-		_ei=$((_ei + 1)); _spin
+	while :; do
+		"$STTY" "$1" 2>/dev/null && return 0
+		_r1=$?
+		busybox stty "$1" 2>/dev/null && return 0
+		_r2=$?
+		_denied "$_r1" && _denied "$_r2" || return 1
+		_ei=$((_ei + 1))
+		[ "$_ei" -lt 5 ] || return 1
+		_spin
 	done
 }
-_echo_on() {
-	_ei=0
-	while [ "$_ei" -lt 5 ]; do
-		"$STTY" echo 2>/dev/null && return 0
-		busybox stty echo 2>/dev/null && return 0
-		_ei=$((_ei + 1)); _spin
-	done
-}
+_echo_off() { _stty_retry -echo; }
+_echo_on() { _stty_retry echo; }
 
 # _tget: one m5-key event into _ev through the event file.  A direct
 # redirect plus the read builtin keeps the input wait at exactly two

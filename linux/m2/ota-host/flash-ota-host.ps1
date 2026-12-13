@@ -45,13 +45,19 @@ if (-not $AllowCandidateWrite) {
 
 $artifactRoot = (Resolve-Path -LiteralPath $ArtifactsDirectory).Path
 $stockPath = (Resolve-Path -LiteralPath $StockReadback).Path
+$manifestPath = Join-Path $artifactRoot "ota-host-manifest.json"
+$manifest = $null
+if (Test-Path -LiteralPath $manifestPath -PathType Leaf) {
+	$manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+	if ($manifest.format -ne 1 -or $manifest.board -notin @("stamp-p4", "tab5")) { throw "Invalid OTA-host manifest: $manifestPath" }
+}
 
 # Board resolution, same idea as flash-candidate.ps1's package check: the
 # build output marks itself.  tab5_c6_power exists only under ES_BOARD=tab5;
 # the sdkconfig.defaults copy selects the C6 reset pin per board (Tab5=15,
 # Stamp=42).  A bare staging directory has neither marker and stays stamp-p4.
 if (-not $PSBoundParameters.ContainsKey("Board")) {
-	$Board = "stamp-p4"
+	$Board = if ($manifest) { [string]$manifest.board } else { "stamp-p4" }
 	if (Test-Path -LiteralPath (Join-Path $artifactRoot "project/components/tab5_c6_power") -PathType Container) {
 		$Board = "tab5"
 	} else {
@@ -65,6 +71,7 @@ if (-not $PSBoundParameters.ContainsKey("Board")) {
 if (-not $PSBoundParameters.ContainsKey("ExpectedStockSha256")) {
 	$ExpectedStockSha256 = $StockSha256ByBoard[$Board]
 }
+if ($manifest -and $manifest.board -ne $Board) { throw "OTA-host manifest is for $($manifest.board), not $Board" }
 
 # SHA-256 through .NET.  Get-FileHash is in a module that Windows PowerShell
 # cannot load when it is started from a PowerShell 7 shell: it inherits that
@@ -85,7 +92,16 @@ function Get-Sha256([string] $Path) {
 }
 
 function Assert-File([string] $Name, [UInt32] $MaxBytes) {
-	$path = Join-Path $artifactRoot $Name
+	$relative = $Name
+	$expectedHash = $null
+	$expectedSize = $null
+	if ($manifest) {
+		$entry = $manifest.artifacts.$Name
+		if (-not $entry -or -not $entry.path -or -not $entry.sha256 -or -not $entry.size) { throw "OTA-host manifest omits $Name" }
+		$relative = [string]$entry.path; $expectedHash = [string]$entry.sha256; $expectedSize = [Int64]$entry.size
+	}
+	$path = [System.IO.Path]::GetFullPath((Join-Path $artifactRoot $relative))
+	if (-not $path.StartsWith($artifactRoot + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase)) { throw "Unsafe manifest path: $relative" }
 	if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
 		throw "Missing artifact: $path"
 	}
@@ -93,6 +109,7 @@ function Assert-File([string] $Name, [UInt32] $MaxBytes) {
 	if ($item.Length -le 0 -or $item.Length -gt $MaxBytes) {
 		throw "Artifact $Name has size $($item.Length), expected 1..$MaxBytes bytes"
 	}
+	if ($manifest -and ($item.Length -ne $expectedSize -or (Get-Sha256 $path) -ne $expectedHash.ToLowerInvariant())) { throw "OTA-host manifest checksum or size mismatch: $Name" }
 	return $path
 }
 
@@ -137,6 +154,8 @@ Write-Host "  stock=$stockPath"
 Write-Host "  stock_sha256=$stockHash"
 Write-Host "  artifacts=$artifactRoot"
 Write-Host "  C6 write: SDIO slave image at 0x5f0000 (no C6 USB/serial port)"
+
+if (-not $PSCmdlet.ShouldProcess($Port, "flash temporary $Board C6 OTA host on P4")) { Write-Host "No hardware operation performed."; return }
 
 $chipArgs = @(
 	"-m", "esptool", "--chip", "esp32p4", "--port", $Port,

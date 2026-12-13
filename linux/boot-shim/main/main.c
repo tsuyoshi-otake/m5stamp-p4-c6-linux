@@ -253,6 +253,7 @@ static bool write_boot_metadata(const esp_partition_t *meta,
  * "valid" tells Linux the flash really holds a good boot FAT, so an
  * unreadable PSRAM copy is a kernel problem, not a corrupt image. */
 static bool s_boot_meta_valid;
+static const char *s_boot_copy = "failed";
 
 /* Select an already verified image, optionally committing a Linux-staged
  * update.  The inactive slot and inactive metadata sector are the only flash
@@ -626,13 +627,13 @@ static bool patch_panel_name(uint8_t *dtb, uint32_t total)
 /* #43: hand the boot-slot verdict to Linux.  /chosen/m5stack,bootfat in
  * the DTB carries the fixed 8-byte placeholder "nobootft"; it is
  * overwritten in place with "valid" (an A/B record passed its CRC) or
- * "blank" (no valid record), NUL-padded, and shows up as
+ * "legacy", "erased" or "failed", NUL-padded, and shows up as
  * /sys/kernel/board/bootfat.  Both boards share this file. */
 static bool patch_bootfat_state(uint8_t *dtb, uint32_t total)
 {
 	static const uint8_t needle[8] = "nobootft";
 	uint8_t val[8] = {0};
-	const char *name = s_boot_meta_valid ? "valid" : "blank";
+	const char *name = s_boot_copy;
 
 	memcpy(val, name, strlen(name));
 	for (uint32_t i = 0; i + sizeof(needle) <= total; ++i) {
@@ -1006,6 +1007,15 @@ void app_main(void)
 	const esp_partition_t *boot_part = select_boot_partition();
 	if (boot_part) {
 		if (load_partition(boot_part, BOOT_LOAD_PA, BOOT_IMAGE_BYTES) == ESP_OK) {
+			s_boot_copy = s_boot_meta_valid ? "valid" : "legacy";
+			if (!s_boot_meta_valid) {
+				const uint8_t *img = (const uint8_t *)(uintptr_t)BOOT_LOAD_PA;
+				size_t n = 0;
+				while (n < BOOT_IMAGE_BYTES && img[n] == 0xff)
+					++n;
+				if (n == BOOT_IMAGE_BYTES)
+					s_boot_copy = "erased";
+			}
 			/* The selected, CRC-validated flash slot is authoritative. */
 			ESP_LOGI(TAG, "boot slot loaded from flash to PSRAM 0x%08x (%u bytes; flash is authoritative)",
 				 BOOT_LOAD_PA, BOOT_IMAGE_BYTES);

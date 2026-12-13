@@ -16,6 +16,7 @@
 AUTORUN_DIR=/run/autorun
 AUTORUN_NEW=/run/.autorun-new
 AUTORUN_SUM=/run/.autorun-md5
+AUTORUN_OLD=/run/.autorun-old
 AUTORUN_PID=/run/autorun.pid
 AUTORUN_LOG=/run/autorun.log
 AUTORUN_LOG_REF=/run/.autorun-log-seen
@@ -23,6 +24,9 @@ AUTORUN_LOG_MAX=65536
 AUTORUN_USER=m5
 # Written into the copy, so a change of the settings also counts as a change.
 AUTORUN_SETTINGS=.autorun
+AUTORUN_CR=$(printf '\r')
+AUTORUN_TAB=$(printf '\t')
+AUTORUN_BOM=$(printf '\357\273\277')
 
 # Only root can write /run.  A builtin test: $(id -u) would cost a shell copy.
 autorun_as_root() {
@@ -36,10 +40,21 @@ autorun_config() {
 	AUTORUN_MODE=auto
 	AUTORUN_RESTART=0
 	[ -f "$1" ] || return 0
+	_amode_seen=0
+	_arestart_seen=0
 	while IFS= read -r l || [ -n "$l" ]; do
-		case "$l" in
-			autorun=*)
-				v=${l#autorun=}
+		l=${l%"$AUTORUN_CR"}
+		case "$l" in "$AUTORUN_BOM"*) l=${l#"$AUTORUN_BOM"} ;; esac
+		case "$l" in *=*) ;; *) continue ;; esac
+		k=${l%%=*}; v=${l#*=}
+		while :; do case "$k" in " "|"$AUTORUN_TAB"*) k=${k#?} ;; *) break ;; esac; done
+		while :; do case "$k" in *" "|*"$AUTORUN_TAB") k=${k%?} ;; *) break ;; esac; done
+		case "$k" in ''|'#'*|*' '*|*"$AUTORUN_TAB"*) continue ;; esac
+		while :; do case "$v" in " "|"$AUTORUN_TAB"*) v=${v#?} ;; *) break ;; esac; done
+		while :; do case "$v" in *" "|*"$AUTORUN_TAB") v=${v%?} ;; *) break ;; esac; done
+		case "$k" in
+			autorun)
+				[ "$_amode_seen" = 0 ] || continue
 				v=${v%%[!A-Za-z0-9._-]*}
 				case "$v" in
 					''|off|no|0) AUTORUN_MODE=off ;;
@@ -47,9 +62,12 @@ autorun_config() {
 					.*) ;;
 					*) AUTORUN_MODE=$v ;;
 				esac
+				_amode_seen=1
 				;;
-			autorun_restart=yes|autorun_restart=yes[!A-Za-z0-9_]*) AUTORUN_RESTART=1 ;;
-			autorun_restart=*) AUTORUN_RESTART=0 ;;
+			autorun_restart)
+				[ "$_arestart_seen" = 0 ] || continue
+				case "$v" in yes) AUTORUN_RESTART=1 ;; *) AUTORUN_RESTART=0 ;; esac
+				_arestart_seen=1 ;;
 		esac
 	done < "$1"
 }
@@ -207,23 +225,60 @@ autorun_start() {
 	es_log "autorun: started $prog pid $!"
 }
 
+autorun_tree_digest() { # DIR OUTPUT
+	_list="$AUTORUN_SUM.list.$$"
+	_raw="$_list.raw"
+	_one="$_list.one"
+	rm -f "$_list" "$_raw" "$_one"
+	find "$1" -print0 > "$_raw" || { rm -f "$_list" "$_raw" "$_one"; return 1; }
+	sort -z < "$_raw" > "$_list" || { rm -f "$_list" "$_raw" "$_one"; return 1; }
+	: > "$2" || { rm -f "$_list" "$_raw" "$_one"; return 1; }
+	while IFS= read -r -d '' _file; do
+		[ -f "$_file" ] || continue
+		_rel=${_file#"$1"/}
+		md5sum "$_file" > "$_one" || { rm -f "$_list" "$_raw" "$_one"; return 1; }
+		read -r _hash _rest < "$_one" || { rm -f "$_list" "$_raw" "$_one"; return 1; }
+		case "$_hash" in [0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]*) ;;
+			*) rm -f "$_list" "$_raw" "$_one"; return 1 ;;
+		esac
+		printf '%s:%s:%s\n' "${#_rel}" "$_rel" "$_hash" >> "$2" || {
+			rm -f "$_list" "$_raw" "$_one"; return 1; }
+	done < "$_list"
+	rm -f "$_list" "$_raw" "$_one"
+}
+
 # Swap in AUTORUN_NEW when it differs from the running copy and restart.
 autorun_apply() {
 	[ -d "$AUTORUN_NEW" ] || return 0
-	# The main BusyBox find has no -type: md5sum skips the directories.
-	find "$AUTORUN_NEW" | sort | xargs md5sum 2>/dev/null | md5sum > "$AUTORUN_SUM.new"
+	autorun_tree_digest "$AUTORUN_NEW" "$AUTORUN_SUM.new" || {
+		es_log "autorun: could not scan staged files; keeping current copy"
+		rm -f "$AUTORUN_SUM.new"
+		return 1
+	}
+	md5sum "$AUTORUN_SUM.new" > "$AUTORUN_SUM.hash" || {
+		es_log "autorun: could not digest staged file list; keeping current copy"
+		rm -f "$AUTORUN_SUM.new" "$AUTORUN_SUM.hash"
+		return 1
+	}
 	new=""
 	old=""
-	read -r new _ 2>/dev/null < "$AUTORUN_SUM.new" || true
+	read -r new _ 2>/dev/null < "$AUTORUN_SUM.hash" || true
 	read -r old _ 2>/dev/null < "$AUTORUN_SUM" || true
 	if [ -n "$new" ] && [ "$new" = "$old" ] && [ -d "$AUTORUN_DIR" ]; then
-		rm -rf "$AUTORUN_NEW" "$AUTORUN_SUM.new"
+		rm -rf "$AUTORUN_NEW" "$AUTORUN_SUM.new" "$AUTORUN_SUM.hash"
 		return 0
 	fi
 	autorun_stop
-	rm -rf "$AUTORUN_DIR"
-	mv -f "$AUTORUN_NEW" "$AUTORUN_DIR" || return 1
-	mv -f "$AUTORUN_SUM.new" "$AUTORUN_SUM"
+	rm -rf "$AUTORUN_OLD"
+	if [ -d "$AUTORUN_DIR" ]; then
+		mv -f "$AUTORUN_DIR" "$AUTORUN_OLD" || return 1
+	fi
+	mv -f "$AUTORUN_NEW" "$AUTORUN_DIR" || {
+		[ -d "$AUTORUN_OLD" ] && mv -f "$AUTORUN_OLD" "$AUTORUN_DIR"
+		return 1
+	}
+	rm -rf "$AUTORUN_OLD" "$AUTORUN_SUM.new"
+	mv -f "$AUTORUN_SUM.hash" "$AUTORUN_SUM"
 	autorun_start
 }
 

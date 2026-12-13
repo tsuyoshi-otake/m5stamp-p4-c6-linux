@@ -277,12 +277,18 @@ start() {
 	# Mount the 256KB FAT filesystem locally only before exporting it. Once the
 	# LUN is attached, Linux must not mount or modify the backing image.
 	es_log "ES_BOOT_FAT BEGIN"
+	drive_ready=0
+	boot_fail() {
+		es_log "ES_BOOT_FAT NOT-SAVED: $1"
+		echo "$1" > /run/.boot-nosave
+		drive_ready=0
+	}
 	if [ ! -f /tmp/boot.img ]; then
 		# Restore the flashed boot image through the boot-shim PSRAM handoff.
 		# 0x499c0000 = 1234960384 bytes, 1234960384 / 4096 = 301504 blocks
 		if [ -c /dev/mem ]; then
 			es_log "ES_BOOT_FAT: attempting restore from PSRAM 0x499c0000"
-			dd if=/dev/mem bs=4096 skip=301504 count=64 of=/tmp/boot.img 2>/dev/null || true
+			dd if=/dev/mem bs=4096 skip=301504 count=64 of=/tmp/boot.img 2>/dev/null || boot_fail "PSRAM read failed"
 		fi
 		# Classify the staged image (#43): "read-fail" or "mount-fail"
 		# means the kernel could not read/mount what the shim staged,
@@ -290,7 +296,7 @@ start() {
 		# template is used for this boot only and must NOT overwrite
 		# flash (/run/.boot-nosave).  "no-signature" means the flash
 		# content really is blank/corrupt: regenerate and save as before.
-		BOOT_FAT_STATE=$(/usr/sbin/boot-classify /tmp/boot.img)
+		BOOT_FAT_STATE=$(/usr/sbin/boot-classify /tmp/boot.img) || BOOT_FAT_STATE=read-fail
 		case "$BOOT_FAT_STATE" in
 		ok)
 			es_log "ES_BOOT_FAT: successfully restored valid FAT image from PSRAM"
@@ -304,7 +310,7 @@ start() {
 				cp -f /etc/board/boot-template.img /tmp/boot.img
 			fi
 			;;
-		read-fail|mount-fail)
+		*)
 			es_log "ES_BOOT_FAT NOT-SAVED: kernel $BOOT_FAT_STATE; using template for this boot, flash is not overwritten"
 			if [ -f /etc/board/boot-template.img ]; then
 				cp -f /etc/board/boot-template.img /tmp/boot.img
@@ -320,13 +326,15 @@ start() {
 	mkdir -p /boot 2>/dev/null || true
 	if [ -f /tmp/boot.img ]; then
 		if mount -t vfat -o loop,rw,sync,umask=0000 /tmp/boot.img /boot 2>/dev/null; then
+			drive_ready=1
 			es_log "ES_BOOT_FAT OK: mounted /tmp/boot.img on /boot"
 		else
-			es_log "ES_BOOT_FAT FAIL: fallback bind-mount"
+			boot_fail "rw mount failed; fallback bind-mount"
 			mkdir -p /tmp/boot
 			mount --bind /tmp/boot /boot 2>/dev/null || true
 		fi
 	else
+		boot_fail "missing boot image"
 		mkdir -p /tmp/boot
 		mount --bind /tmp/boot /boot 2>/dev/null || true
 	fi
@@ -369,10 +377,12 @@ start() {
 	if { [ -f /boot/factory-reset ] || [ -f /boot/factory-reset.txt ]; } &&
 		[ -f /etc/board/boot-template.img ]; then
 		es_log "ES_FACTORY_RESET: restoring the boot FAT template"
-		umount /boot 2>/dev/null || true
-		cp -f /etc/board/boot-template.img /tmp/boot.img
-		mount -t vfat -o loop,rw,sync,umask=0000 /tmp/boot.img /boot 2>/dev/null ||
-			es_log "ES_FACTORY_RESET FAIL: could not mount the template"
+		if [ "$drive_ready" != 1 ] || ! umount /boot; then
+			boot_fail "factory reset unmount failed"
+		elif ! cp -f /etc/board/boot-template.img /tmp/boot.img ||
+		     ! mount -t vfat -o loop,rw,sync,umask=0000 /tmp/boot.img /boot; then
+			boot_fail "factory reset mount failed"
+		fi
 	fi
 
 	# Initialize /boot files if not present
@@ -481,9 +491,12 @@ EOF
 		lp_core_start
 		# Flush and unmount /boot before exposing backing file to USB host
 		# to prevent concurrent filesystem cache corruption between Linux and Windows
-		sync
-		umount /boot 2>/dev/null || true
-		es_log "ES_BOOT_FS SYNC_UMOUNT OK"
+		sync || boot_fail "drive sync failed"
+		if umount /boot 2>/dev/null; then
+			[ "$drive_ready" = 1 ] && es_log "ES_BOOT_FS SYNC_UMOUNT OK"
+		else
+			boot_fail "drive unmount failed"
+		fi
 		# Save the image with the new credentials to the A/B flash slots.  If
 		# the kernel cannot write flash it stays staged and boot-shim writes
 		# it at the next normal reboot; until then a power cycle loses it and
@@ -499,7 +512,8 @@ EOF
 					es_log "ES_CREDENTIALS: saved to flash"
 					md5sum /tmp/boot.img 2>/dev/null | cut -d' ' -f1 > /run/.boot-flash-md5 || true
 					;;
-				2) es_log "ES_CREDENTIALS: staged; saved to flash at the next reboot" ;;
+				2) /usr/sbin/boot-commit --pending > /run/.boot-staged
+				   es_log "ES_CREDENTIALS: staged until software reboot; lost on power off" ;;
 				*) es_log "ES_CREDENTIALS FAIL: could not stage boot.img; a power cycle generates new credentials" ;;
 			esac
 		fi
@@ -532,6 +546,7 @@ EOF
 
 	# bootsync saves the drive when the host's writes change the image after
 	# this point (bootsyncd, SEEN_REF).
+	md5sum /tmp/boot.img 2>/dev/null | cut -d' ' -f1 > /run/.boot-processed
 	touch -r /tmp/boot.img /run/.bootsync-seen 2>/dev/null || true
 
 	# A board whose device tree enables no USB device controller (the Tab5)
@@ -545,26 +560,35 @@ EOF
 	# Start USB Mass Storage Gadget on Full-Speed DWC2 (Type-A port)
 	if [ "$HAVE_UDC" -eq 0 ]; then
 		es_log "ES_USB_GADGET SKIP: no USB device controller; use boot-edit for the drive's files"
-	elif [ -f /tmp/boot.img ]; then
+	elif [ "$drive_ready" = 1 ] && [ -f /tmp/boot.img ]; then
 		es_log "ES_USB_GADGET STARTING"
 		USB_SERIAL=$(tr -d : 2>/dev/null < /sys/class/net/wlan0/address || true)
 		if [ -z "$USB_SERIAL" ]; then
 			USB_SERIAL=$(sed -n 's/^device_id=\([0-9A-F]*\).*/STAMP_P4\1/p' /tmp/credentials.txt 2>/dev/null | head -n1)
 		fi
 		USB_SERIAL=${USB_SERIAL:-STAMP_P40001}
+		loaded=0
 		if modprobe g_mass_storage file=/tmp/boot.img removable=1 stall=0 iSerialNumber="$USB_SERIAL" 2>&1; then
-			es_log "ES_USB_GADGET OK: g_mass_storage enabled"
+			loaded=1
+			es_log "ES_USB_GADGET LOADED: g_mass_storage enabled"
 		elif modprobe g_mass_storage 2>&1; then
-			es_log "ES_USB_GADGET OK: g_mass_storage enabled (modprobe.d)"
+			loaded=1
+			es_log "ES_USB_GADGET LOADED: g_mass_storage enabled (modprobe.d)"
 		else
 			es_log "ES_USB_GADGET FAIL"
 		fi
 
 			# Now that g_mass_storage is ready, attach to USB host by enabling D+ pullup.
 			# Runtime imports require a host-issued safe eject; bootsync never forces one.
-		if command -v devmem >/dev/null 2>&1; then
-			devmem 0x50080000 32 0x00163000 || true
+		if [ "$loaded" != 1 ] || [ "$(/usr/sbin/usb-lun state)" != host-owned ]; then
+			es_log "ES_USB_GADGET FAIL: no verified backing file"
+		elif ! command -v devmem >/dev/null 2>&1; then
+			es_log "ES_USB_GADGET FAIL: devmem missing"
+		elif devmem 0x50080000 32 0x00163000; then
+			es_log "ES_USB_GADGET OK: g_mass_storage enabled"
 			es_log "ES_USB_GADGET ATTACH: D+ pullup enabled (0x00163000)"
+		else
+			es_log "ES_USB_GADGET FAIL: D+ enable failed"
 		fi
 	fi
 

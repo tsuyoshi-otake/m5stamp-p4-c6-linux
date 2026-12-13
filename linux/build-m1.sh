@@ -531,6 +531,12 @@ if $network_profile; then
 	mkdir -p -- "${global_patch_stage}/busybox"
 	cp -- "${script_dir}/m2/busybox-patches/"*.patch \
 		"${global_patch_stage}/busybox/"
+	# uClibc-ng time64 struct rusage fix (Stamp-P4 #85): wait4() and
+	# getrusage() returned shifted fields on riscv32.  The C library is
+	# part of the Buildroot toolchain, so this rebuilds the toolchain.
+	mkdir -p -- "${global_patch_stage}/uclibc"
+	cp -- "${script_dir}/m2/uclibc-patches/"*.patch \
+		"${global_patch_stage}/uclibc/"
 	# Dropbear fixes for every SSH image (m3, m3-lab).  Numbered after the
 	# m3-lab ledger series so both stack in one directory.
 	if $ssh_profile; then
@@ -1050,6 +1056,7 @@ patches+=(0101-pwm-esp32p4-ledc.patch)
 # /sys/kernel/board/bootfat: the shim's CRC-verdict for the boot FAT
 # (#43).  Board-agnostic; the DTB property only exists on new DTBs.
 patches+=(0102-bootfat-sysfs.patch)
+patches+=(0106-usb-backing-write-seq.patch)
 for patch_name in "${patches[@]}"; do
 	if [[ "$patch_name" == 0000-esp32-serial-resurrect.patch ||
 	      "$patch_name" == 0022-esp32p4-systimer-level-trigger.patch ||

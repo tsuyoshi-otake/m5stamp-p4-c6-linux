@@ -133,6 +133,33 @@ cfg_norm() {
 		-e p "$1" > "$2" 2>/dev/null
 }
 
+cfg_value() { # FILE KEY -> CFG_VALUE
+	CFG_VALUE=""
+	[ -f "$1" ] || return 1
+	_cfg_bom=$(printf '\357\273\277')
+	_cfg_cr=$(printf '\r')
+	_cfg_tab=$(printf '\t')
+	_cfg_first=1
+	while IFS= read -r _cfg_l || [ -n "$_cfg_l" ]; do
+		_cfg_l=${_cfg_l%"$_cfg_cr"}
+		if [ "$_cfg_first" = 1 ]; then
+			case "$_cfg_l" in "$_cfg_bom"*) _cfg_l=${_cfg_l#"$_cfg_bom"} ;; esac
+			_cfg_first=0
+		fi
+		case "$_cfg_l" in *=*) ;; *) continue ;; esac
+		_cfg_k=${_cfg_l%%=*}; _cfg_v=${_cfg_l#*=}
+		while :; do case "$_cfg_k" in " "|"$_cfg_tab"*) _cfg_k=${_cfg_k#?} ;; *) break ;; esac; done
+		while :; do case "$_cfg_k" in *" "|*"$_cfg_tab") _cfg_k=${_cfg_k%?} ;; *) break ;; esac; done
+		case "$_cfg_k" in ''|'#'*|*' '*|*"$_cfg_tab"*) continue ;; esac
+		[ "$_cfg_k" = "$2" ] || continue
+		while :; do case "$_cfg_v" in " "|"$_cfg_tab"*) _cfg_v=${_cfg_v#?} ;; *) break ;; esac; done
+		while :; do case "$_cfg_v" in *" "|*"$_cfg_tab") _cfg_v=${_cfg_v%?} ;; *) break ;; esac; done
+		CFG_VALUE=$_cfg_v
+		return 0
+	done < "$1"
+	return 1
+}
+
 # CHANGED_KEYS = the config.txt keys whose effective value differs between
 # $1 (new) and $2 (old).  The first occurrence of a key wins, matching
 # conf_get's early "q".  Returns 0 when anything changed; "full" when there
@@ -201,12 +228,7 @@ pending_save_off() { rm -f "$PENDING_MARK"; }
 # auto_reboot=no in config.txt: when the kernel cannot write flash, keep the
 # staged image in PSRAM until a manual reboot instead of rebooting to save it.
 auto_reboot_enabled() {
-	[ -f /tmp/config.txt ] || return 0
-	while IFS= read -r l || [ -n "$l" ]; do
-		case "$l" in
-			auto_reboot=no|auto_reboot=no[!A-Za-z0-9_]*) return 1 ;;
-		esac
-	done < /tmp/config.txt
+	cfg_value /tmp/config.txt auto_reboot && [ "$CFG_VALUE" = no ] && return 1
 	return 0
 }
 
@@ -220,9 +242,67 @@ reattach() {
 
 # After an eject the image goes back to the host; an import made while the
 # host owns the LUN never took it away.
-release() {
-	[ "$IMPORT_MODE" = eject ] || return 0
-	reattach
+REQUEST=/run/.boot-request
+STAGED=/run/.boot-staged
+RESERVE=/run/.boot-reserve
+SEQ=/sys/module/usb_f_mass_storage/parameters/write_seq
+read_generation() {
+	WRITE_SEQ=0
+	REQ_ID=0
+	REQ_HASH=""
+	if [ -f "$SEQ" ]; then
+		read -r WRITE_SEQ < "$SEQ" || return 1
+		[ $((WRITE_SEQ % 2)) = 0 ] || return 1
+	fi
+	if [ -f "$REQUEST" ]; then
+		read -r REQ_ID < "$REQUEST" || return 1
+		read -r REQ_HASH < /run/.boot-wanted || return 1
+	fi
+	CURRENT="$WRITE_SEQ:$REQ_ID"
+}
+reserved() {
+	[ -d "$RESERVE" ] || return 1
+	[ -s "$RESERVE/pid" ] || return 0
+	read -r editor < "$RESERVE/pid" || return 0
+	kill -0 "$editor" 2>/dev/null && return 0
+	rm -rf "$RESERVE"
+	return 1
+}
+return_drive() {
+	if reserved; then
+		[ "$success" = 1 ] && : > "$RESERVE/ready"
+		return
+	fi
+	if reattach; then
+		LAST_STATE=host-owned
+		RETURN_WAIT=0
+	else
+		RETURN_WAIT=4
+	fi
+}
+# Capture a request before copying. Never advance this baseline from the
+# backing file after the PC has regained ownership.
+save_generation() {
+	NEW_HASH=""
+	read_generation || return 1
+	target=$CURRENT
+	id=$REQ_ID
+	want=$REQ_HASH
+	touch -r "$BOOT_IMG" "$SEEN_REF" || return 1
+	import_snapshot || return 1
+	read_generation && [ "$CURRENT" = "$target" ] || return 1
+	if [ -n "$NEW_HASH" ]; then
+		echo "$NEW_HASH" > /run/.boot-processed.new &&
+			mv -f /run/.boot-processed.new /run/.boot-processed || return 1
+		if [ "$want" = "$NEW_HASH" ] && [ ! -f "$STAGED" ]; then
+			echo "$id $NEW_HASH" > /run/.boot-ack.new &&
+				mv -f /run/.boot-ack.new /run/.boot-ack || return 1
+		fi
+	fi
+	echo "$target" > /run/.boot-done.new && chmod 644 /run/.boot-done.new &&
+		mv -f /run/.boot-done.new /run/.boot-done || return 1
+	return 0
+
 }
 
 # sleep is not a NOFORK applet, so `sleep 1` is a vfork+exec every tick (#29).
@@ -293,6 +373,7 @@ c6_watch() {
 		C6_TRIES=0
 		ap_watch
 		txpw_watch
+		sta_watch
 		return 0
 	fi
 	C6_MISS=$((C6_MISS + 1))
@@ -418,6 +499,22 @@ txpw_watch() {
 	( umask 022; exec "$C6_NET_CTL" apply wifi_txpower ) >/dev/null 2>&1 &
 }
 
+STA_WAIT=0
+sta_watch() {
+	sm=""
+	if [ -f "$C6_STATUS" ]; then
+		while IFS= read -r l; do case "$l" in mode=*) sm=${l#mode=} ;; esac; done < "$C6_STATUS"
+	fi
+	[ "$sm" = sta ] || return 0
+	to=""; read -r to 2>/dev/null < "$TXPW_NET/operstate"
+	[ "$to" = up ] || { STA_WAIT=0; return 0; }
+	proc_running udhcpc && return 0
+	[ "$STA_WAIT" -gt 0 ] && { STA_WAIT=$((STA_WAIT - 1)); return 0; }
+	STA_WAIT=2
+	log "Wi-Fi station associated after startup; asking S40network to acquire IPv4"
+	( umask 022; exec "$C6_NET_CTL" apply wifi_link ) >/dev/null 2>&1 &
+}
+
 # Validate a snapshot of the drive, save it to flash and apply what changed.
 # Returns 1 when the snapshot was not imported.
 import_snapshot() {
@@ -436,7 +533,6 @@ import_snapshot() {
 
 	if ! cp -f "$BOOT_IMG" "$SNAP_IMG" 2>/dev/null; then
 		log "ERROR: snapshot copy failed"
-		release
 		return 1
 	fi
 	lun_state
@@ -445,7 +541,7 @@ import_snapshot() {
 		rm -f "$SNAP_IMG"
 		return 1
 	fi
-	if [ "$IMPORT_MODE" = settle ] && [ "$BOOT_IMG" -nt "$SEEN_REF" ]; then
+	if ! read_generation || [ "$CURRENT" != "$target" ] || [ "$BOOT_IMG" -nt "$SEEN_REF" ]; then
 		# The host wrote again while the snapshot was taken.
 		rm -f "$SNAP_IMG"
 		return 1
@@ -455,29 +551,25 @@ import_snapshot() {
 	if [ "$IMG_SIZE" -ne 262144 ]; then
 		log "ERROR: rejected boot image size=$IMG_SIZE (expected 262144)"
 		rm -f "$SNAP_IMG"
-		release
 		return 1
 	fi
 	if ! boot_hash "$SNAP_IMG"; then
 		log "ERROR: could not hash snapshot"
 		rm -f "$SNAP_IMG"
-		release
 		return 1
 	fi
 	NEW_HASH=$HASH
 	FLASH_HASH=""
 	[ -f "$FLASH_HASH_FILE" ] && read -r FLASH_HASH < "$FLASH_HASH_FILE"
-	if [ "$NEW_HASH" = "$FLASH_HASH" ]; then
+	if [ "$NEW_HASH" = "$FLASH_HASH" ] && [ ! -f "$STAGED" ]; then
 		log "Drive unchanged since it was last saved"
 		rm -f "$SNAP_IMG"
-		release
 		return 0
 	fi
 
 	if ! mount -t vfat -o ro,loop "$SNAP_IMG" "$MNT_POINT" 2>/dev/null; then
 		log "ERROR: rejected invalid FAT snapshot"
 		rm -f "$SNAP_IMG"
-		release
 		return 1
 	fi
 
@@ -485,9 +577,18 @@ import_snapshot() {
 	mkdir -p "$STAGE"
 	for name in wpa_supplicant.conf config.txt credentials.txt authorized_keys root_authorized_keys ble-bonds.dat; do
 		path="$MNT_POINT/$name"
-		[ ! -e "$path" ] && continue
+		if [ ! -e "$path" ]; then
+			if [ "$name" = config.txt ]; then
+				: > "$STAGE/$name" || VALID=0
+			elif [ -f "/tmp/$name" ] && { [ "$name" = wpa_supplicant.conf ] || [ "$name" = credentials.txt ]; }; then
+				log "ERROR: refusing deletion of existing $name; restore it or use explicit initialization"
+				VALID=0
+			fi
+			continue
+		fi
 		size=$(wc -c < "$path" 2>/dev/null || echo 65537)
-		if [ ! -f "$path" ] || [ "$size" -le 0 ] || [ "$size" -gt 65536 ]; then
+		if [ ! -f "$path" ] || [ "$size" -gt 65536 ] || \
+			{ [ "$size" -le 0 ] && [ "$name" != config.txt ]; }; then
 			log "ERROR: rejected $name size=$size"
 			VALID=0
 		elif ! cp -f "$path" "$STAGE/$name"; then
@@ -508,7 +609,6 @@ import_snapshot() {
 	fi
 	if [ "$VALID" -ne 1 ]; then
 		rm -rf "$SNAP_IMG" "$STAGE" "$AUTORUN_NEW"
-		release
 		return 1
 	fi
 
@@ -516,17 +616,35 @@ import_snapshot() {
 	# kernel to write it to the inactive A/B slot (exit 0).  Exit 2: the kernel
 	# could not, and boot-shim writes it at the next normal reboot.
 	rc=0
-	"$BOOT_COMMIT" "$SNAP_IMG" || rc=$?
+	if ! read_generation || [ "$CURRENT" != "$target" ]; then
+		rm -rf "$SNAP_IMG" "$STAGE" "$AUTORUN_NEW"
+		return 1
+	fi
+	if [ "$NEW_HASH" = "$FLASH_HASH" ]; then
+		# Undo a pending PSRAM change without rewriting flash. The C
+		# helper compares the CRC under the staging lock.
+		read -r oldcrc oldhash < "$STAGED" &&
+			"$BOOT_COMMIT" --cancel "$oldcrc" || rc=1
+	else
+		# Leave an intent before staging. Recovery queries /dev/mem if
+		# the process died between publishing the CRC and recording it.
+		echo "unknown $NEW_HASH" > "$STAGED" || return 1
+		"$BOOT_COMMIT" "$SNAP_IMG" || rc=$?
+	fi
 	case "$rc" in
 		0)
 			log "Saved to flash hash=$NEW_HASH"
-			echo "$NEW_HASH" > "$FLASH_HASH_FILE"
+			echo "$NEW_HASH" > "$FLASH_HASH_FILE.new" &&
+				mv -f "$FLASH_HASH_FILE.new" "$FLASH_HASH_FILE" || return 1
+			rm -f "$STAGED"
 			;;
-		2) log "Staged for the next reboot hash=$NEW_HASH (the kernel could not write flash)" ;;
+		2)
+			crc=$("$BOOT_COMMIT" --pending) && [ "$crc" != none ] || return 1
+			echo "$crc $NEW_HASH" > "$STAGED" || return 1
+			log "Waiting for software reboot; power loss discards staged changes hash=$NEW_HASH" ;;
 		*)
 			log "ERROR: durable boot-image staging failed; the drive is not saved"
 			rm -rf "$SNAP_IMG" "$STAGE" "$AUTORUN_NEW"
-			release
 			return 1
 			;;
 	esac
@@ -576,7 +694,6 @@ import_snapshot() {
 	fi
 	rm -rf "$STAGE"
 
-	release
 	if [ "$RESET" -eq 1 ]; then
 		# The reset runs in S05 at boot: restart into it.
 		log "factory-reset on the drive; rebooting to reset"
@@ -584,8 +701,9 @@ import_snapshot() {
 		# A bootsyncd reboot is not a pending save: the import above
 		# already committed (or the image is staged in PSRAM for the
 		# shim), so rcK must not hold this reset for the mark.
+		read_generation && [ "$CURRENT" = "$target" ] || return 1
+		echo "$target" > /run/.boot-done
 		pending_save_off
-		touch -r "$BOOT_IMG" "$SEEN_REF"
 		reboot
 		while true; do tick 60; done
 	fi
@@ -595,8 +713,9 @@ import_snapshot() {
 		tick 2
 		# rc=2: the image is in PSRAM and the shim writes it during
 		# this reboot -- safe, so drop the mark for rcK the same way.
+		read_generation && [ "$CURRENT" = "$target" ] || return 1
+		echo "$target" > /run/.boot-done
 		pending_save_off
-		touch -r "$BOOT_IMG" "$SEEN_REF"
 		reboot
 		while true; do tick 60; done
 	fi
@@ -632,6 +751,30 @@ fi
 
 LAST_STATE=""
 PENDING=0
+attempts=0
+delay=0
+RETURN_WAIT=0
+seen=0:0
+[ ! -s /run/.boot-done ] || read -r seen < /run/.boot-done
+if [ -f "$STAGED" ]; then
+	if crc=$("$BOOT_COMMIT" --pending); then
+		if [ "$crc" = none ]; then
+			rm -f "$STAGED"
+		else
+			read -r prevcrc prevhash < "$STAGED"
+			echo "$crc $prevhash" > "$STAGED"
+		fi
+	fi
+fi
+if [ -f "$PENDING_MARK" ]; then PENDING=1; fi
+if [ -s /run/.boot-processed ]; then
+	read -r processed < /run/.boot-processed
+	if ! boot_hash "$BOOT_IMG" || [ "$HASH" != "$processed" ]; then
+		PENDING=1
+		pending_save_on
+	fi
+fi
+: > /run/.bootsync-ready
 QUIET=0
 LOG_TICKS=0
 NO_DRIVE_LOGGED=""
@@ -662,34 +805,56 @@ while true; do
 		fi
 		LAST_STATE=$LUN_STATE
 	fi
-	case "$LUN_STATE" in
-		device-owned)
-			IMPORT_MODE=eject
-			;;
-		host-owned|no-drive)
-			# no-drive: boot-edit swaps a new image in, which moves
-			# the mtime the same way a host's write does, so a board
-			# without a drive is saved and applied by the same path.
-			if [ "$BOOT_IMG" -nt "$SEEN_REF" ]; then
-				touch -r "$BOOT_IMG" "$SEEN_REF"
-				# deepsleep waits while this exists (#56), rcK
-				# drains it before a reset (#42).
-				[ "$PENDING" -eq 1 ] || pending_save_on
-				PENDING=1
-				QUIET=0
-				continue
-			fi
-			[ "$PENDING" -eq 1 ] || continue
-			QUIET=$((QUIET + 1))
-			[ "$QUIET" -ge "$SETTLE_SECONDS" ] || continue
-			IMPORT_MODE=settle
-			;;
-		*)
+	# A user edit and a USB import are mutually exclusive. Once an
+	# eject is imported, leave the LUN empty for the requesting editor.
+	if [ "$LUN_STATE" = device-owned ]; then
+		if [ -f "$RESERVE/ready" ] && reserved; then continue; fi
+		if [ "$RETURN_WAIT" -gt 0 ]; then
+			RETURN_WAIT=$((RETURN_WAIT - 1))
+			[ "$RETURN_WAIT" -gt 0 ] || return_drive
 			continue
-			;;
-	esac
-	PENDING=0
-	import_snapshot && [ "$IMPORT_MODE" = eject ] && LAST_STATE="host-owned"
-	pending_save_off
-	[ "$IMPORT_MODE" = settle ] || touch -r "$BOOT_IMG" "$SEEN_REF"
+		fi
+		IMPORT_MODE=eject
+	elif [ "$LUN_STATE" = host-owned ] || [ "$LUN_STATE" = no-drive ]; then
+		IMPORT_MODE=settle
+	else
+		continue
+	fi
+	if ! read_generation; then
+		[ "$PENDING" = 1 ] || pending_save_on
+		PENDING=1; QUIET=0
+		continue
+	fi
+	if [ "$CURRENT" != "$seen" ] || [ "$BOOT_IMG" -nt "$SEEN_REF" ]; then
+		seen=$CURRENT
+		touch -r "$BOOT_IMG" "$SEEN_REF"
+		pending_save_on
+		PENDING=1; QUIET=0; attempts=0; delay=0
+		[ "$IMPORT_MODE" = eject ] || continue
+	fi
+	if [ "$IMPORT_MODE" = settle ]; then
+		[ "$PENDING" = 1 ] || continue
+		QUIET=$((QUIET + 1))
+		[ "$QUIET" -ge "$SETTLE_SECONDS" ] || continue
+	fi
+	if [ "$delay" -gt 0 ]; then delay=$((delay - 1)); continue; fi
+	success=0
+	if save_generation; then
+		success=1
+		PENDING=0; attempts=0
+		pending_save_off
+	else
+		attempts=$((attempts + 1))
+		echo "$seen $attempts" > "$PENDING_MARK"
+		if [ "$attempts" -gt 3 ]; then
+			log "NOT saved after retries; edit again or restart bootsyncd to retry"
+			PENDING=0
+		else
+			PENDING=1
+			delay=$(((1 << (attempts - 1)) - 1))
+		fi
+	fi
+	if [ "$IMPORT_MODE" = eject ]; then
+		if [ "$success" = 1 ] || [ "$PENDING" = 0 ]; then return_drive; fi
+	fi
 done

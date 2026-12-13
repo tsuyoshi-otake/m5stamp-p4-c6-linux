@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -166,10 +167,18 @@ int main(int argc, char **argv)
 		}
 		return EXIT_SUCCESS;
 	}
-	if (argc != 2) {
+	int cancel = argc == 3 && !strcmp(argv[1], "--cancel");
+	int query = argc == 2 && !strcmp(argv[1], "--pending");
+	if (!cancel && argc != 2) {
 		fprintf(stderr, "Usage: %s <validated-256KiB-boot.img>\n", argv[0]);
 		return EXIT_FAILURE;
 	}
+	/* Serialize the comparison with staging, including other callers. */
+	int lockfd = open("/run/.boot-commit.lock", O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+	if (lockfd < 0 || flock(lockfd, LOCK_EX) < 0)
+		return EXIT_FAILURE;
+	if (query || cancel)
+		goto map_request;
 	imagefd = open(argv[1], O_RDONLY | O_CLOEXEC);
 	if (imagefd < 0) {
 		fprintf(stderr, "boot commit: cannot open %s: %s\n", argv[1], strerror(errno));
@@ -184,6 +193,7 @@ int main(int argc, char **argv)
 			IMAGE_BYTES);
 		goto out;
 	}
+map_request:
 	memfd = open(mem_path, O_RDWR | O_SYNC | O_CLOEXEC);
 	if (memfd < 0) {
 		fprintf(stderr, "boot commit: cannot open %s: %s\n", mem_path, strerror(errno));
@@ -194,6 +204,29 @@ int main(int argc, char **argv)
 				   sizeof(struct commit_request));
 	if (image_map == NULL || request_map == NULL) {
 		fprintf(stderr, "boot commit: cannot map PSRAM staging area: %s\n", strerror(errno));
+		goto out;
+	}
+	if (query || cancel) {
+		volatile struct commit_request *r = request_map;
+		if (r->commit != REQUEST_COMMIT) {
+			if (query) puts("none");
+			rc = EXIT_SUCCESS;
+			goto out;
+		}
+		if (r->magic != REQUEST_MAGIC || r->version != REQUEST_VERSION ||
+		    r->image_bytes != IMAGE_BYTES)
+			goto out;
+		char crc[9];
+		snprintf(crc, sizeof(crc), "%08" PRIx32, r->image_crc32);
+		if (query) {
+			puts(crc);
+		} else {
+			if (strcmp(crc, argv[2])) goto out;
+			r->commit = 0;
+			__sync_synchronize();
+			if (r->commit != 0) goto out;
+		}
+		rc = EXIT_SUCCESS;
 		goto out;
 	}
 	/* Invalidate a prior request before changing any image byte. */

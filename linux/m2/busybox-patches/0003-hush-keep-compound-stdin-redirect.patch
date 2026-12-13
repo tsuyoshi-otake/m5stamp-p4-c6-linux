@@ -1,0 +1,112 @@
+hush: keep a compound command's stdin redirect while it runs
+
+When hush reads its commands from stdin -- an interactive shell on a
+console, an SSH login, "sh <script" -- a redirect of fd 0 moves that
+input (G.HFILE_stdin) off fd 0 instead of saving it in the squirrel,
+and restore_redirects() moves it back.  But every restore_redirects()
+did that, also the one each builtin and NOFORK applet runs when it is
+done.  Inside "while ...; done <FILE" or "{ ...; } <FILE" the first
+"read" got FILE's first line, and its own restore put the terminal back
+on fd 0, so every later "read" read the terminal (#54):
+
+	while read -r l; do echo "got $l"; done <FILE	# "got 1", then waits
+	{ read a; read b; } <FILE			# b comes from the tty
+
+Scripts run from a file or with "sh -c" were not affected: there is no
+G.HFILE_stdin then.
+
+Record in the squirrel (moved_to -2) that this redirect moved stdin,
+count such redirects in effect, and put stdin back only from the
+restore of the redirect that moved it, or from any restore once none is
+in effect.  "exec <FILE" keeps no squirrel and so keeps the old
+behavior: the next command puts the terminal back.
+
+On x86 builds of the board's BusyBox configuration with CONFIG_NOMMU=y,
+interactive in a pty, with 0001 and 0002: a while loop, a { } group, a
+function call, a nested redirect inside a group and a NOFORK applet in
+the loop body read the whole file with the patch and only its first line
+without it; "read r <FILE; read r", a loop piped into cat and
+"exec <FILE" behave the same with and without it, and the shell reads
+its next command from the terminal afterwards in every case.  BusyBox's
+shell/hush_test fails the same tests with and without the patch, apart
+from hush-signals/signal_read1, which fails at random in both.
+
+--- a/shell/hush.c
++++ b/shell/hush.c
+@@ -986,6 +986,8 @@
+ #endif
+ 	HFILE *HFILE_list;
+ 	HFILE *HFILE_stdin;
++	/* Redirects in effect that moved HFILE_stdin off fd 0 */
++	int HFILE_stdin_moves;
+ 	/* Which signals have non-DFL handler (even with no traps set)?
+ 	 * Set at the start to:
+ 	 * (SIGQUIT + maybe SPECIAL_INTERACTIVE_SIGS + maybe SPECIAL_JOBSTOP_SIGS)
+@@ -7897,6 +7899,7 @@
+ 	int moved_to;
+ 	/* moved_to = n: fd was moved to n; restore back to orig_fd after redir */
+ 	/* moved_to = -1: fd was opened by redirect; close orig_fd after redir */
++	/* moved_to = -2: this redirect moved HFILE_stdin off fd 0 (orig_fd = 0) */
+ };
+ 
+ static struct squirrel *append_squirrel(struct squirrel *sq, int i, int orig, int moved)
+@@ -8007,8 +8010,26 @@
+ 	}
+ 
+ 	/* If this one of script's fds? */
+-	if (move_HFILEs_on_redirect(fd, avoid_fd))
++	if (move_HFILEs_on_redirect(fd, avoid_fd)) {
++		/* If it is stdin, remember in the squirrel that this redirect
++		 * moved it: only this redirect's restore_redirects() may put
++		 * it back on fd 0, not the restore of each builtin that runs
++		 * while the redirect is in effect.
++		 * Testcase: interactive "while read r; do echo $r; done <FILE"
++		 * ("exec <FILE" has no squirrel; it keeps the old behavior).
++		 */
++		if (fd == STDIN_FILENO && sqp != ERR_PTR
++		 && G.HFILE_stdin && G.HFILE_stdin->fd != STDIN_FILENO
++		) {
++			int i = 0;
++			if (*sqp)
++				while ((*sqp)[i].orig_fd >= 0)
++					i++;
++			*sqp = append_squirrel(*sqp, i, STDIN_FILENO, -2);
++			G.HFILE_stdin_moves++;
++		}
+ 		return 1; /* yes. "we closed fd" (actually moved it) */
++	}
+ 
+ 	/* Are we called for "exec 3>FILE"? Came through
+ 	 * redirect_and_varexp_helper(squirrel=ERR_PTR) -> setup_redirects(ERR_PTR)
+@@ -8047,9 +8068,17 @@
+ 
+ static void restore_redirects(struct squirrel *sq)
+ {
++	int moved_stdin = 0;
++
+ 	if (sq) {
+ 		int i;
+ 		for (i = 0; sq[i].orig_fd >= 0; i++) {
++			if (sq[i].moved_to == -2) {
++				/* This redirect moved HFILE_stdin: put it back below */
++				moved_stdin = 1;
++				G.HFILE_stdin_moves--;
++				continue;
++			}
+ 			if (sq[i].moved_to >= 0) {
+ 				/* We simply die on error */
+ 				debug_printf_redir("restoring redirected fd from %d to %d\n", sq[i].moved_to, sq[i].orig_fd);
+@@ -8068,6 +8097,13 @@
+ 	 * closes fd and sets ->fd to -1 if EOF is reached.
+ 	 * Testcase: echo 'pwd' | hush
+ 	 */
++	/* Only the redirect that moved it, or anyone once no such
++	 * redirect is in effect ("exec <FILE" left it moved).
++	 * Moving it back under a "{ ...; } <FILE" or
++	 * "while ...; done <FILE" that is still running gave every
++	 * "read" after the first one the terminal, not FILE.
++	 */
++	 && (moved_stdin || G.HFILE_stdin_moves == 0)
+ 	) {
+ 		/* Testcase: interactive "read r <FILE; echo $r; read r; echo $r".
+ 		 * Redirect moves ->fd to e.g. 10,

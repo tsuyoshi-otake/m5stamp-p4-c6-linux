@@ -21,6 +21,20 @@ PENDING="${BOOT_DRAIN_PENDING:-/run/.bootsync-pending}"
 WAIT_S="${BOOT_DRAIN_WAIT:-30}"
 
 save_pending() {
+	# Compare the producer counters even before the monitor's first poll.
+	if [ -f /run/.bootsync-ready ]; then
+		seq=0; req=0; done_id=0:0
+		if [ -f /sys/module/usb_f_mass_storage/parameters/write_seq ]; then
+			read -r seq < /sys/module/usb_f_mass_storage/parameters/write_seq || return 0
+		fi
+		if [ -f /run/.boot-request ]; then
+			read -r req ignored < /run/.boot-request || return 0
+		fi
+		if [ -f /run/.boot-done ]; then
+			read -r done_id < /run/.boot-done || return 0
+		fi
+		[ "$seq:$req" = "$done_id" ] || return 0
+	fi
 	[ -f "$PENDING" ] && return 0
 	[ -f "$BOOT_IMG" ] && [ -f "$SEEN_REF" ] &&
 		[ "$BOOT_IMG" -nt "$SEEN_REF" ]

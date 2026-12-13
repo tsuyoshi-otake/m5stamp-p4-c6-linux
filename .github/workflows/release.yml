@@ -55,7 +55,7 @@ jobs:
       - name: Package
         run: |
           VERSION=${{ github.event.inputs.version }}
-          VERSION=${VERSION%%-*}
+          [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           python3 linux/tools/package-release.py \
             --build-output "$RUNNER_TEMP/out" \
             --boot-image "$RUNNER_TEMP/out/buildroot/images/boot.img" \
@@ -68,7 +68,7 @@ jobs:
       - name: Package legal-info
         run: |
           VERSION=${{ github.event.inputs.version }}
-          VERSION=${VERSION%%-*}
+          [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           src="$RUNNER_TEMP/out/buildroot/legal-info/sources"
           for t in "$src"/linux-custom/linux-*.tar.gz; do
             h="$src/linux-headers-custom/${t##*/}"
@@ -95,7 +95,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          VERSION=${GITHUB_REF_NAME%%-*}
+          VERSION=$GITHUB_REF_NAME
+          [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
           runs=$(gh run list --workflow release.yml --event workflow_dispatch \
             --status success --limit 50 --json databaseId,headSha \
             --jq '.[] | "\(.databaseId) \(.headSha)"')
@@ -132,5 +133,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          mapfile -t assets < <(awk '{print "release/" $2}' release/SHA256SUMS.txt)
           gh release create "${{ github.ref_name }}" --verify-tag --generate-notes \
-            release/*.gz release/*.zip release/*-debug.tar.xz release/SHA256SUMS.txt
+            "${assets[@]}" release/SHA256SUMS.txt

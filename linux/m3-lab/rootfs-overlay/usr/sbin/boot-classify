@@ -8,20 +8,8 @@
 #   read-fail     missing/unreadable/wrong-size image, or a signature-less
 #                 image while the boot shim proved flash holds a valid slot
 #                 (the kernel could not read what the shim staged)
-#   no-signature  readable 262144 bytes without a FAT signature AND the
-#                 boot shim reports "blank" (no CRC-valid A/B record), so
-#                 regenerating is safe — or the old-shim fallback below
-#
-# mount-fail and read-fail mean the kernel is the problem, not the image,
-# so callers must NOT let the template-derived image overwrite flash
-# (/run/.boot-nosave).  Only busybox applets are used.
-#
-# The shim verdict arrives as /sys/kernel/board/bootfat:
-#   valid    an A/B metadata record passed its CRC -> flash holds a good
-#            image; a signature-less PSRAM copy is a kernel read failure
-#   blank    no record validated -> flash really holds nothing to lose
-#   unknown  old shim without the handoff -> legacy fallback: the missing
-#            signature alone decides, exactly as before the guard existed
+#   no-signature  only a verified erased slot permits initialization.
+# Old shims may supply a readable FAT image but cannot prove erasure.
 #
 # Board test hook: es_bootfat=read-fail|mount-fail on the kernel command
 # line forces that state.  There is deliberately no way to force a state
@@ -47,21 +35,33 @@ IMG_SZ=$(wc -c < "$IMG" 2>/dev/null || echo 0)
 [ "$IMG_SZ" = 262144 ] || { echo read-fail; exit 0; }
 
 # FAT signature: bytes-per-sector 512 (BPB offset 11) and 55 aa at 510.
-bpb=$(dd if="$IMG" bs=1 skip=11 count=2 2>/dev/null | od -An -tx1 2>/dev/null | tr -d ' \n')
-sig=$(dd if="$IMG" bs=1 skip=510 count=2 2>/dev/null | od -An -tx1 2>/dev/null | tr -d ' \n')
-if [ "$bpb" != "0002" ] || [ "$sig" != "55aa" ]; then
-	verdict=""
-	[ -r "$SYSFS" ] && read -r verdict < "$SYSFS" || true
-	case "$verdict" in
-	valid)	echo read-fail ;;	# flash is proven good; the copy failed
-	*)	echo no-signature ;;	# blank, or old shim: legacy behaviour
-	esac
+verdict=""
+[ -r "$SYSFS" ] && read -r verdict < "$SYSFS" || true
+fail_read() { echo read-fail; exit 0; }
+[ "$verdict" != failed ] || fail_read
+# Keep failures from being hidden by the last program of a pipeline.
+check_bytes() {
+	dd if="$IMG" bs=1 skip="$1" count=2 of="$MNT.bytes.$$" 2>/dev/null || return 1
+	hex=$(od -An -tx1 "$MNT.bytes.$$" 2>/dev/null) || return 1
+	set -- $hex
+	[ "$#" = 2 ] && [ "$#:$1:$2" = "2:$expected" ]
+}
+umask 077
+trap 'rm -f "$MNT.bytes.$$"' EXIT
+if [ "$verdict" = erased ]; then
+	expected=ff:ff
+	check_bytes 11 && check_bytes 510 || fail_read
+	echo no-signature
 	exit 0
 fi
+expected=00:02
+check_bytes 11 || fail_read
+expected=55:aa
+check_bytes 510 || fail_read
 
 mkdir -p "$MNT" 2>/dev/null
 if mount -t vfat -o ro,loop "$IMG" "$MNT" 2>/dev/null; then
-	umount "$MNT" 2>/dev/null || true
+	umount "$MNT" 2>/dev/null || { echo mount-fail; exit 0; }
 	rmdir "$MNT" 2>/dev/null || true
 	echo ok
 else

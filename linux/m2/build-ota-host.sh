@@ -74,10 +74,31 @@ idf_cmd=("$idf_python" "${IDF_PATH}/tools/idf.py")
 "${idf_cmd[@]}" -C "${output}/project" -B "${output}/build" set-target esp32p4
 "${idf_cmd[@]}" -C "${output}/project" -B "${output}/build" reconfigure build
 
-for artifact in bootloader/bootloader.bin partition_table/partition-table.bin host_performs_slave_ota.bin; do
+for artifact in bootloader/bootloader.bin partition_table/partition-table.bin ota_data_initial.bin host_performs_slave_ota.bin; do
 	if [[ ! -s "${output}/build/${artifact}" ]]; then
 		echo "missing OTA-host artifact: ${output}/build/${artifact}" >&2
 		exit 1
 	fi
 done
+"$idf_python" - "$output" "${ES_BOARD:-stamp-p4}" <<'PY'
+import hashlib, json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+paths = {
+    "bootloader.bin": "build/bootloader/bootloader.bin",
+    "partition-table.bin": "build/partition_table/partition-table.bin",
+    "ota_data_initial.bin": "build/ota_data_initial.bin",
+    "host_performs_slave_ota.bin": "build/host_performs_slave_ota.bin",
+    "network_adapter.bin": "project/components/ota_partition/slave_fw_bin/network_adapter.bin",
+}
+artifacts = {}
+for name, relative in paths.items():
+    path = root / relative
+    if not path.is_file() or path.stat().st_size == 0:
+        raise SystemExit(f"missing OTA-host artifact: {path}")
+    artifacts[name] = {"path": relative, "size": path.stat().st_size,
+                       "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+(root / "ota-host-manifest.json").write_text(
+    json.dumps({"format": 1, "board": sys.argv[2], "artifacts": artifacts}, indent=2) + "\n",
+    encoding="utf-8")
+PY
 echo "OTA host build complete: ${output}/build"

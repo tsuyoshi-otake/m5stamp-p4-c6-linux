@@ -54,16 +54,22 @@ MOUNT_OK=1
 check "valid image" ok "$("$helper" "$img")"
 
 # 2. All-zero 262144 bytes: right size, no signature.  The shim says
-# "blank" (no CRC-valid A/B record), so regenerating is safe.
+# "blank" (no CRC-valid A/B record), which does not prove erasure.
 img="$tmp/zero.img"
 dd if=/dev/zero of="$img" bs=4096 count=64 2>/dev/null
 echo blank > "$BOOT_CLASSIFY_SYSFS"
-check "all-zero image, shim blank" no-signature "$("$helper" "$img")"
+check "all-zero image, shim blank" read-fail "$("$helper" "$img")"
 
 # 3. Random bytes: no signature either, same blank verdict.
 img="$tmp/rand.img"
 dd if=/dev/urandom of="$img" bs=4096 count=64 2>/dev/null
-check "random image, shim blank" no-signature "$("$helper" "$img")"
+check "random image, shim blank" read-fail "$("$helper" "$img")"
+
+echo erased > "$BOOT_CLASSIFY_SYSFS"
+dd if=/dev/zero bs=4096 count=64 2>/dev/null | tr '\000' '\377' > "$img"
+check "verified erased slot" no-signature "$("$helper" "$img")"
+echo blank > "$BOOT_CLASSIFY_SYSFS"
+check "erased-looking copy alone" read-fail "$("$helper" "$img")"
 
 # 4. Truncated file.
 img="$tmp/trunc.img"
@@ -108,11 +114,11 @@ dd if=/dev/zero of="$img" bs=4096 count=64 2>/dev/null
 echo valid > "$BOOT_CLASSIFY_SYSFS"
 check "no-sig + shim valid" read-fail "$("$helper" "$img")"
 echo blank > "$BOOT_CLASSIFY_SYSFS"
-check "no-sig + shim blank" no-signature "$("$helper" "$img")"
+check "no-sig + shim blank" read-fail "$("$helper" "$img")"
 echo unknown > "$BOOT_CLASSIFY_SYSFS"
-check "no-sig + shim unknown" no-signature "$("$helper" "$img")"
+check "no-sig + shim unknown" read-fail "$("$helper" "$img")"
 rm -f "$BOOT_CLASSIFY_SYSFS"
-check "no-sig + no shim node" no-signature "$("$helper" "$img")"
+check "no-sig + no shim node" read-fail "$("$helper" "$img")"
 
 # 9. bootsyncd must not write while the marker exists: extract
 # import_snapshot, stub its deps, set the marker, assert it returns

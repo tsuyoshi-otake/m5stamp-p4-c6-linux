@@ -2,7 +2,7 @@
 # m5-config (shared #42): the key editor and the validation/save path on
 # a stub drive.  mount/umount are stubbed with a tar round trip (same
 # trick as test-m3-lab-boot-edit.sh), so the real drive_write code --
-# working copy, atomic swap, LUN forced-eject, save-hash wait -- runs on
+# working copy, atomic swap, LUN ownership, save-hash wait -- runs on
 # any host.
 set -u
 
@@ -261,17 +261,14 @@ stop_saver
 out=$(sh "$tool" get channel 2>&1)
 [ "$out" = "6" ] && ok "get reads the first occurrence" || bad "dup get: $out"
 
-# 12. a host-owned LUN gets a board-side forced_eject on save.
+# 12. Never replace a host-owned LUN, even without a running daemon.
 echo "$img" > "$LUNF"
-start_saver
-out=$(sh "$tool" set hostname lun-test 2>&1); rc=$?
-stop_saver
-[ "$rc" -eq 0 ] || bad "eject set rc=$rc: $out"
-ej=""
-[ -f "$tmp/udc/udc0/device/udc/udc0/gadget/lun0/forced_eject" ] &&
-	read -r ej < "$tmp/udc/udc0/device/udc/udc0/gadget/lun0/forced_eject"
-[ "$ej" = "1" ] && ok "host-owned LUN was ejected for the save" ||
-	bad "forced_eject=$ej"
+before=$(md5sum "$img")
+rc=0
+out=$(sh "$tool" set hostname guarded 2>&1) || rc=$?
+[ "$rc" -ne 0 ] && [ "$(md5sum "$img")" = "$before" ] &&
+	[ ! -e "$tmp/udc/udc0/device/udc/udc0/gadget/lun0/forced_eject" ] &&
+	ok "no forced eject" || bad "host-owned write: $out"
 : > "$LUNF"
 
 # 13. an unconfirmed save reports rc 3 and the change stays.
@@ -281,7 +278,7 @@ out=$(sh "$tool" set hostname unconf 2>&1); rc=$?
 	ok "unconfirmed save: rc=3, change kept" || bad "unconf rc=$rc: $out"
 
 # 14. leftover state: no lock, no mount dir, no work image.
-for d in "$tmp/run"/.m5-config.lock "$tmp/run"/.m5cfg-mnt.* "$tmp/pub"/.m5cfg-img.*; do
+for d in "$tmp/run"/.boot-edit.lock "$tmp/run"/.m5cfg-mnt.* "$tmp/pub"/.m5cfg-img.*; do
 	[ -e "$d" ] && bad "leftover: $d"
 done
 ok "no leftovers"
@@ -1842,7 +1839,7 @@ stop_saver
 real_rm=$(command -v rm)
 cat > "$tmp/bin/rm" <<EOF
 #!/bin/sh
-if [ "\$#" = 4 ] && [ "\$4" = "$tmp/run/.m5-config.lock" ] &&
+if [ "\$#" = 4 ] && [ "\$4" = "$tmp/run/.boot-edit.lock" ] &&
 	[ ! -e "$tmp/rm-refused" ]; then
 	: > "$tmp/rm-refused"
 	exit 126
@@ -1856,7 +1853,7 @@ printf 'T 4 10\nT 12 10\nT 4 50\nT 20 10\nT 12 10\nT 4 10\nT 20 10\nT 20 10\nT 2
 start_saver
 out=$(M5CFG_TSCRIPT="$tmp/tscr/events" sh "$tool" menu </dev/null 2>&1)
 stop_saver
-[ -e "$tmp/rm-refused" ] && [ ! -e "$tmp/run/.m5-config.lock" ] &&
+[ -e "$tmp/rm-refused" ] && [ ! -e "$tmp/run/.boot-edit.lock" ] &&
 	! echo "$out" | grep -qF 'another m5-config' &&
 	imgfile config.txt | grep -q 'wifi_pmf=0' &&
 	ok "a refused cleanup rm does not lock the menu out of its next save" ||
