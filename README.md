@@ -128,6 +128,11 @@ Every board gets its own credentials on first boot; no SSID or password is share
 
 ### 1. Download Release Package
 
+**v0.6.2** tracks writes across USB reconnection and retries interrupted saves.
+When `m5-config` requests access, safely eject the drive on the PC within
+30 seconds. The board imports the final PC changes before editing the image.
+See the [hardware validation record](linux/tests/v0.6.2-hardware-validation-2026-12-14.md).
+
 <!-- 55b keep -->
 > **v0.6.1** is v0.6.0 with the `wifi_txpower` setting ([Tab5 #55](https://github.com/tsuyoshi-otake/m5stack-tab5-linux/issues/55), see "Wi-Fi Configuration"):
 > `wifi_txpower=8–20` in `config.txt` (or `m5-config set wifi_txpower`) caps the C6's Wi-Fi
@@ -339,20 +344,38 @@ Every board gets its own credentials on first boot; no SSID or password is share
 > the GPL corresponding source (`*-legal-info.tar.gz`, #31).
 
 Download either the monolithic 16MB raw flash image or the partition zip package from the [Releases](https://github.com/tsuyoshi-otake/m5stamp-p4-c6-linux/releases) page:
-- **`m5stamp-p4-c6-linux-smp-v0.6.1-16mb.bin.gz`**: Single 16MB raw flash image (simplest, flash to `0x0`).
-- **`m5stamp-p4-c6-linux-smp-v0.6.1.zip`**: Individual partition binaries with automated PowerShell flash script.
+- **`m5stamp-p4-c6-linux-smp-v0.6.2-16mb.bin.gz`**: Full 16 MiB image for installation or recovery. **Overwrites existing settings.**
+- **`m5stamp-p4-c6-linux-smp-v0.6.2.zip`**: Individual partition binaries with automated PowerShell flash script.
 
 ### 2. Flash using `esptool.py`
 
 Connect the M5Stamp-P4 via its USB-C port to your computer. Identify your serial port (e.g., `COM10` on Windows or `/dev/ttyACM0` on Linux/macOS).
 
-#### Option A: Monolithic 16MB Raw Image Flash (Recommended)
+Before writing, read the P4 flash twice from the same board, compare the
+SHA-256 hashes, and keep a private copy of its boot files. Check the board
+model and serial port. After updating, check the boot log and confirm the
+Wi-Fi settings, accounts and programs are present.
+
+| Situation | Procedure | Effect on settings |
+| --- | --- | --- |
+| Existing installation with A/B slots | Extract the ZIP and run the PowerShell script without `-WriteBoot` | Preserves both slots and their metadata |
+| First installation on an erased DTB region | Supply `-InitialInstall -WriteBoot -StockReadback <file> -ExpectedStockSha256 <hash>` | Installs a new configuration |
+| Migration from an older layout with a recognized DTB | Back up and use `-WriteBoot`, then restore the files you need | Replaces the boot image and resets the slot selection |
+| Factory firmware with an unknown layout or deliberate recovery | Identify the hardware independently and back it up before choosing the matching full image | Overwrites the entire 16 MiB P4 flash, including settings and programs |
+
+A short or failed DTB read stops the update. `-AllowBoardChange` applies only
+to an identified board. `-WhatIf` checks local inputs without opening the port.
+The P4 backup covers the P4 only. A separate C6 update requires its own
+recovery plan. Verify that the temporary updater reports a successful transfer
+and the expected C6 version before reinstalling Linux.
+
+#### Option A — overwrite all 16 MiB, including existing settings
 ```bash
-gzip -d m5stamp-p4-c6-linux-smp-v0.6.1-16mb.bin.gz
-esptool.py --chip esp32p4 --port COM10 --baud 460800 write_flash 0x0 m5stamp-p4-c6-linux-smp-v0.6.1-16mb.bin
+gzip -d m5stamp-p4-c6-linux-smp-v0.6.2-16mb.bin.gz
+esptool.py --chip esp32p4 --port COM10 --baud 460800 write_flash 0x0 m5stamp-p4-c6-linux-smp-v0.6.2-16mb.bin
 ```
 
-#### Option B: Release PowerShell Script
+#### Option B — recommended for updates that keep settings
 ```powershell
 .\flash-candidate.ps1 -Port COM10 -AllowCandidateWrite
 ```
@@ -1178,25 +1201,11 @@ bash linux/release-build.sh --vendor /path/to/output --profile m3-lab
 
 ---
 
-## SHA-256 Checksums (v0.6.1)
+## SHA-256 checksums for v0.6.2
 
-```text
-Raw 16MB Monolithic Image:
-45b052e6bc0c2e7442ccd8350ef06a11332fc5808292b8409051ae772403b4e5  m5stamp-p4-c6-linux-smp-v0.6.1-16mb.bin.gz
-9c97593366950ee1e9e5c862f73f6e2e390b5e4db06b936ea87c2360654f04c9  m5stamp-p4-c6-linux-smp-v0.6.1-16mb.bin (uncompressed)
-
-Partition Archive:
-93ca7c53963879168243e564cd0b7ac5f29beb1f1c1e12cd37b4b0c8620ad1ce  m5stamp-p4-c6-linux-smp-v0.6.1.zip
-
-Individual Partitions:
-ddb06cc4d30aec66e11338994bed8ff61cdd192edea46b3d0c3e61a36bcb4822  bootloader.bin
-7937656f29960d53b63010b51836e233d092e067e320cde5778ec43e04218870  partition-table.bin
-9e6e3d41d5f4c7c96b52c6fa4ceaed527eb41e04a8b257483753296fedb840e5  boot-shim.bin
-1c2841b0fdd2058637482b8ed4fb8d487a88421f30f991dbb6bfd2d91379139d  Image
-589b10165e56c1fed2b368cf94de07209b0b69e805f035aeabc400b58be46ca0  rootfs.squashfs
-32b26434c6e6d1fe6fe3e9cc8b06a722f0546dcdae965affccbc292dbfea9279  esp32p4-m5stamp-p4.dtb
-402c3dbd5c44f8446e761ae80029b36f1ec67683d8a3befab24f1c4d62a06dc7  boot.img
-```
+The [hardware validation record](linux/tests/v0.6.2-hardware-validation-2026-12-14.md)
+lists the SHA-256 values of the release assets and each partition. Check
+the downloaded file against `SHA256SUMS.txt` before flashing.
 
 ---
 
