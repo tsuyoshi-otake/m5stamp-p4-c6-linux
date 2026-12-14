@@ -300,7 +300,13 @@ _x() {
 # _apply_count -> AC: saves dealt with so far ("" before the first).
 _apply_count() {
 	AC=""
-	[ -f "$APPLY_DONE" ] && read -r AC < "$APPLY_DONE" 2>/dev/null
+	# The writers truncate the counter before writing its next line.
+	# An empty or incomplete read is not a completion notification.
+	if [ -f "$APPLY_DONE" ] && read -r AC < "$APPLY_DONE" 2>/dev/null; then
+		case "$AC" in *[!0-9]*) AC="" ;; esac
+	else
+		AC=""
+	fi
 	return 0
 }
 
@@ -330,7 +336,7 @@ _apply_wait() {
 	[ -n "$_aw0" ] || return 0
 	while :; do
 		_apply_count
-		if [ "$AC" != "$_ac0" ]; then
+		if [ -n "$AC" ] && [ "$AC" != "$_ac0" ]; then
 			# The one that counted is on its way out; let it go.
 			_nap 1 || {
 				_sp=0

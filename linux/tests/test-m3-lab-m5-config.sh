@@ -2485,7 +2485,11 @@ fake_apply() { # $1 = count to write once the image has changed
 		[ "$(md5sum "$img" 2>/dev/null | cut -d' ' -f1)" != "$_was" ] && break
 		sleep 0.1; i=$((i + 1))
 	  done
-	  sleep 3
+	  sleep 2
+	  # Expose the window between truncation and the writer's echo.
+	  # A previously nonempty counter must not look complete here.
+	  : > "$done_f"
+	  sleep 1
 	  echo "$1" > "$done_f" ) &
 	applier=$!
 }
