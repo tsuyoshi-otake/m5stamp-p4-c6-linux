@@ -227,7 +227,7 @@ start() {
 	# root so a user who fills it cannot stop the key and config updates
 	# that bootsync writes there (#37).
 	if mke2fs -q -m 2 -i 4096 /dev/ram0 >/dev/null 2>&1 &&
-	   mount -t ext2 /dev/ram0 /tmp 2>/dev/null; then
+	   mount -t ext2 -o noatime /dev/ram0 /tmp 2>/dev/null; then
 		chmod 1777 /tmp
 		rmdir /tmp/lost+found 2>/dev/null || true
 		es_log "ES_TMPFS OK: ext2 on /dev/ram0"
@@ -350,6 +350,14 @@ start() {
 			if [ -f /etc/board/boot-template.img ]; then
 				cp -f /etc/board/boot-template.img /tmp/boot.img
 			fi
+			;;
+		fat-fail)
+			es_log "ES_BOOT_FAT RECOVERY REQUIRED: validation failed; using template for this boot, flash is not overwritten"
+			if [ -f /etc/board/boot-template.img ]; then
+				cp -f /etc/board/boot-template.img /tmp/boot.img
+			fi
+			echo "FAT validation failed: saved settings need recovery; changes this boot are not saved" \
+				> /run/.boot-nosave
 			;;
 		*)
 			es_log "ES_BOOT_FAT NOT-SAVED: kernel $BOOT_FAT_STATE; using template for this boot, flash is not overwritten"
@@ -550,7 +558,7 @@ EOF
 			/usr/sbin/boot-commit /tmp/boot.img || rc=$?
 			case "$rc" in
 				0)
-					es_log "ES_CREDENTIALS: saved to flash"
+					[ "${CRED_NEW:-0}" -eq 1 ] && es_log "ES_CREDENTIALS: saved to flash"
 					md5sum /tmp/boot.img 2>/dev/null | cut -d' ' -f1 > /run/.boot-flash-md5 || true
 					;;
 				2) /usr/sbin/boot-commit --pending > /run/.boot-staged

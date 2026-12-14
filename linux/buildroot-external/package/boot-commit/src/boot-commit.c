@@ -148,6 +148,105 @@ static int commit_to_flash(void)
 	return 0;
 }
 
+/* Only the 256 KiB FAT12 layout produced by our image builder. Never
+ * interpret an unknown BPB as a damaged version of this layout. */
+enum { CLUSTER_BYTES = 2048, DATA_START = 7 * 512,
+       CLUSTER_END = 2 + (IMAGE_BYTES - DATA_START) / CLUSTER_BYTES };
+
+static unsigned next_cluster(const uint8_t *fat, unsigned c)
+{
+	unsigned i = c + c / 2;
+	return ((fat[i] | (unsigned)fat[i+1] << 8) >> ((c & 1) * 4)) & 0xfff;
+}
+
+/* Walk directories iteratively. Each data cluster has exactly one owner
+ * and each subdirectory contributes at most one item to the work list. */
+static int check_fat(int fd, int repair)
+{
+	static const uint8_t geometry[] = {
+		0, 2, 4, 1, 0, 2, 64, 0, 0, 2, 0xf8, 1, 0
+	};
+	uint8_t meta[1536], buf[CLUSTER_BYTES], seen[CLUSTER_END] = {0};
+	unsigned char dirs[CLUSTER_END] = {0};
+	const uint8_t *fat = meta + 512;
+	unsigned count = 1;
+	if (pread(fd, meta, sizeof(meta), 0) != sizeof(meta))
+		return 3;
+	if (memcmp(meta + 11, geometry, sizeof(geometry)) ||
+	    meta[510] != 0x55 || meta[511] != 0xaa ||
+	    memcmp(fat, "\xf8\xff\xff", 3) || memcmp(fat, meta + 1024, 512))
+		return 2;
+
+	for (unsigned j = 0; j < count; ++j) {
+		unsigned block = dirs[j];
+		do {
+			off_t pos = block ? DATA_START + (block - 2) * CLUSTER_BYTES : 1536;
+			if (pread(fd, buf, sizeof(buf), pos) != sizeof(buf))
+				return 3;
+			for (unsigned i = 0; i < sizeof(buf); i += 32) {
+				const uint8_t *e = buf + i;
+				if (!e[0])
+					goto dir_done;
+				if (e[0] == 0xe5 || (e[11] & 8) ||
+				    !memcmp(e, ".          ", 11) || !memcmp(e, "..         ", 11))
+					continue;
+				unsigned c = e[26] | e[27] << 8;
+				uint32_t size = e[28] | e[29] << 8 | e[30] << 16 | (uint32_t)e[31] << 24;
+				unsigned length = 0;
+				if (!c && !size && !(e[11] & 16))
+					continue;
+				if (c < 2 || c >= CLUSTER_END || e[20] || e[21])
+					return 2;
+				if (e[11] & 16) {
+					if (count >= CLUSTER_END || size)
+						return 2;
+					dirs[count++] = c;
+				}
+				while (c < 0xff8) {
+					if (c < 2 || c >= CLUSTER_END || seen[c])
+						return 2;
+					seen[c] = 1;
+					++length;
+					c = next_cluster(fat, c);
+				}
+				if (!(e[11] & 16) && (!size || (size-1)/CLUSTER_BYTES + 1 != length))
+					return 2;
+			}
+			if (!block)
+				break;
+			block = next_cluster(fat, block);
+		} while (block < 0xff8);
+dir_done:
+		;
+	}
+	for (unsigned c = 2; c < CLUSTER_END; ++c)
+		if (!seen[c] && next_cluster(fat, c))
+			return 2;
+	if (meta[37] & 1) {
+		if (!repair)
+			return 2;
+		/* Only an unmounted private working copy, never a flash slot. */
+		meta[37] &= ~1u;
+		if (pwrite(fd, meta + 37, 1, 37) != 1 || fsync(fd))
+			return 3;
+		fprintf(stderr, "ES_BOOT_FAT recovered validated FAT12 working copy\n");
+	}
+	return 0;
+}
+
+static int check_working_copy(const char *path)
+{
+	struct stat st;
+	int fd = open(path, O_RDWR | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+	int rc = 3;
+	if (fd < 0)
+		return rc;
+	if (!fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size == IMAGE_BYTES &&
+	    st.st_nlink == 1 && !flock(fd, LOCK_EX | LOCK_NB))
+		rc = check_fat(fd, 1);
+	return close(fd) ? 3 : rc;
+}
+
 int main(int argc, char **argv)
 {
 	const char *mem_path = "/dev/mem";
@@ -159,6 +258,8 @@ int main(int argc, char **argv)
 	uint32_t expected_crc;
 	int rc = EXIT_FAILURE;
 
+	if (argc == 3 && !strcmp(argv[1], "--check-fat"))
+		return check_working_copy(argv[2]);
 	if (argc == 2 && strcmp(argv[1], "--self-test") == 0) {
 		static const uint8_t test_data[] = "123456789";
 		if (crc32_ieee(test_data, sizeof(test_data) - 1) != UINT32_C(0xcbf43926)) {

@@ -376,6 +376,21 @@ SHA-256 hashes, and keep a private copy of its boot files. Check the board
 model and serial port. After updating, check the boot log and confirm the
 Wi-Fi settings, accounts and programs are present.
 
+Use the read-only backup tool before an update. Its two-copy mode reads all
+16 MiB twice in 128 KiB chunks, retries each failed read at most three times,
+and writes `manifest.json` only when the two complete dumps have the same
+SHA-256. Choose a new, empty directory outside this repository; do not use a
+backup if the command fails or reports different hashes.
+
+```powershell
+.\tools\readback-stock.ps1 -Port COM10 -OutputDirectory D:\private\stamp-p4-stock-2026-12-14 -CopyCount 2 -RequireMatchingCopies
+```
+
+It never erases or writes flash. Failed or short-read files are deliberately
+left in the selected directory for diagnosis, so make a new directory before
+trying again. Keep the dumps and manifest private: they may contain Wi-Fi
+credentials, accounts, and user programs.
+
 | Situation | Procedure | Effect on settings |
 | --- | --- | --- |
 | Existing installation with A/B slots | Extract the ZIP and run the PowerShell script without `-WriteBoot` | Preserves both slots and their metadata |

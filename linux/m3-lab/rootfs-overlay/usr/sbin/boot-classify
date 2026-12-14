@@ -5,6 +5,7 @@
 # Prints one word on stdout:
 #   ok            262144-byte image, FAT boot-sector signature, mounts ro
 #   mount-fail    right size + signature, but the kernel cannot mount it
+#   fat-fail      validated FAT check rejected the image; preserve flash
 #   read-fail     missing/unreadable/wrong-size image, or a signature-less
 #                 image while the boot shim proved flash holds a valid slot
 #                 (the kernel could not read what the shim staged)
@@ -19,6 +20,7 @@ CMDLINE="${BOOT_CLASSIFY_CMDLINE:-/proc/cmdline}"
 MNT="${BOOT_CLASSIFY_MNT:-/tmp/.classify_mnt}"
 SYSFS="${BOOT_CLASSIFY_SYSFS:-/sys/kernel/board/bootfat}"
 IMG="${1:-/tmp/boot.img}"
+BOOT_COMMIT="${BOOT_CLASSIFY_COMMIT:-/usr/sbin/boot-commit}"
 
 # Forced-state word for board testing (honoured before any real checks).
 if [ -r "$CMDLINE" ]; then
@@ -58,6 +60,21 @@ expected=00:02
 check_bytes 11 || fail_read
 expected=55:aa
 check_bytes 510 || fail_read
+
+# boot-commit --check-fat validates the full image and, only after that
+# succeeds, clears Linux's FAT12/16 dirty state in this RAM copy.  It never
+# writes flash.  Do not emulate this in shell: a partial check must not
+# authorize recovery.  Keep the mount-only fallback for host tests and old
+# images lacking the new helper.
+if [ -x "$BOOT_COMMIT" ]; then
+	"$BOOT_COMMIT" --check-fat "$IMG"
+	rc=$?
+	case "$rc" in
+	0) ;;
+	2) echo fat-fail; exit 0 ;;
+	*) fail_read ;;
+	esac
+fi
 
 mkdir -p "$MNT" 2>/dev/null
 if mount -t vfat -o ro,loop "$IMG" "$MNT" 2>/dev/null; then

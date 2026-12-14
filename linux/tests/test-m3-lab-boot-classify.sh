@@ -41,10 +41,13 @@ check() { # name expected actual
 	fi
 }
 
-mkimg() { # path -- 262144 zero bytes with the FAT signature at 11 and 510
+mkimg() { # path -- minimal mirrored FAT12 image with a clean Linux state byte
 	dd if=/dev/zero of="$1" bs=4096 count=64 2>/dev/null
 	printf '\000\002' | dd of="$1" bs=1 seek=11 conv=notrunc 2>/dev/null
+	printf '\001\000\002\100\000\000\002\370\001\000' | dd of="$1" bs=1 seek=14 conv=notrunc 2>/dev/null
 	printf '\125\252' | dd of="$1" bs=1 seek=510 conv=notrunc 2>/dev/null
+	printf '\370\377\377' | dd of="$1" bs=1 seek=512 conv=notrunc 2>/dev/null
+	printf '\370\377\377' | dd of="$1" bs=1 seek=1024 conv=notrunc 2>/dev/null
 }
 
 # 1. Valid signed image, mount stub succeeds.
@@ -52,6 +55,32 @@ img="$tmp/valid.img"
 mkimg "$img"
 MOUNT_OK=1
 check "valid image" ok "$("$helper" "$img")"
+
+# 1b. Host tests have no validator helper, so they retain the mount-only
+# compatibility path.  The target helper's full validation is covered by
+# its C unit tests; this harness verifies shell fail-closed wiring.
+printf '\001' | dd of="$img" bs=1 seek=37 conv=notrunc 2>/dev/null
+check "dirty FAT image without helper" ok "$("$helper" "$img")"
+printf '\000' | dd of="$img" bs=1 seek=37 conv=notrunc 2>/dev/null
+printf '\000' | dd of="$img" bs=1 seek=1024 conv=notrunc 2>/dev/null
+check "corrupt FAT mirror without helper" ok "$("$helper" "$img")"
+cat > "$tmp/bin/check-fat" <<'EOF'
+#!/bin/sh
+exit "${CHECK_FAT_RC:-0}"
+EOF
+chmod +x "$tmp/bin/check-fat"
+BOOT_CLASSIFY_COMMIT="$tmp/bin/check-fat"
+export BOOT_CLASSIFY_COMMIT
+CHECK_FAT_RC=0
+export CHECK_FAT_RC
+check "validated helper accepts image" ok "$("$helper" "$img")"
+CHECK_FAT_RC=2
+export CHECK_FAT_RC
+check "validated helper rejects corruption" fat-fail "$("$helper" "$img")"
+CHECK_FAT_RC=3
+export CHECK_FAT_RC
+check "validated helper IO failure" read-fail "$("$helper" "$img")"
+unset BOOT_CLASSIFY_COMMIT CHECK_FAT_RC
 
 # 2. All-zero 262144 bytes: right size, no signature.  The shim says
 # "blank" (no CRC-valid A/B record), which does not prove erasure.

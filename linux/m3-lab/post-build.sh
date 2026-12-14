@@ -3,6 +3,24 @@ set -eu
 
 TARGET_DIR=${1:?Buildroot target directory is required}
 
+# BusyBox modprobe uses modules.dep and the text alias files. Keep all
+# modules, text indexes and built-in metadata sources. The binary lookup
+# caches generated for libkmod are unused on this BusyBox-only image.
+trim_kmod_indexes() {
+	[ "$(readlink "$TARGET_DIR/sbin/modprobe")" = ../bin/busybox ] || return 0
+	for lib in "$TARGET_DIR"/lib/libkmod.so* "$TARGET_DIR"/usr/lib/libkmod.so* \
+			"$TARGET_DIR"/bin/kmod "$TARGET_DIR"/usr/bin/kmod; do
+		[ ! -e "$lib" ] || return 0
+	done
+	for moddir in "$TARGET_DIR"/lib/modules/*; do
+		[ -f "$moddir/modules.dep" ] || continue
+		for table in alias builtin builtin.alias dep symbols; do
+			rm -f "$moddir/modules.$table.bin"
+		done
+	done
+}
+trim_kmod_indexes
+
 # The generic module package used to install an unconditional modules-load.d
 # entry.  Loading without board parameters locks resetpin=-1/clockspeed=0 for
 # the lifetime of this NOMMU kernel, where module unload is unavailable.

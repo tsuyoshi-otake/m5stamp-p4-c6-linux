@@ -555,6 +555,14 @@ import_snapshot() {
 		rm -f "$SNAP_IMG"
 		return 1
 	fi
+	# Validate the whole snapshot before its hash can authorize a flash save.
+	# The helper may clear the stale dirty marker in this private copy only;
+	# it returns 2 for structural FAT damage and never repairs it blindly.
+	if ! "$BOOT_COMMIT" --check-fat "$SNAP_IMG"; then
+		log "ERROR: rejected invalid FAT snapshot"
+		rm -f "$SNAP_IMG"
+		return 1
+	fi
 	if ! boot_hash "$SNAP_IMG"; then
 		log "ERROR: could not hash snapshot"
 		rm -f "$SNAP_IMG"
