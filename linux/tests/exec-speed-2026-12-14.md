@@ -17,7 +17,12 @@ The [compact package](../buildroot-external/package/busybox-compact/compact.py) 
 
 The bFLT header figures exclude arguments, environment and allocation rounding. Starting a single external `sleep` increased the NOMMU pool by a median of 472 KiB with the original and 172 KiB with the candidate over three trials each. The trade-off is 156 KiB more space in the SquashFS image compared with v0.6.3. All 23 intended links changed and the other symlinks retained their targets.
 
-The SHA-256 of the tested root filesystem is `de5122b97d30afa457470b0ef82c1837b65d5ba677ab97b4d66879004cc9869d`.
+The binaries came from the following verified development artifacts. The complete image has not been booted in this test.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Development ZIP | `ecbb99e567019f04d28e61d47cfc8a2c97a7a3852c296e2802b22c390b49ee52` |
+| `rootfs.squashfs` | `de5122b97d30afa457470b0ef82c1837b65d5ba677ab97b4d66879004cc9869d` |
 
 ## Paired tests on the device
 
@@ -36,19 +41,19 @@ With no extra CPU load, we timed four batches per variant, reversing the order b
 | --- | ---: | ---: | ---: |
 | External `cat /dev/null` | 40 | 21.1 ms | 10 ms |
 | Two external `cat` stages with empty input | 20 | 41 ms | 18.8 ms |
-| MD5 of /bin/busybox-tools | 15 | 49.3 ms | 38 ms |
+| MD5 of `/bin/busybox-tools` | 15 | 49.3 ms | 38 ms |
 | One complete pipeline check | 5 | 334 ms | 186 ms |
 
-The load test kept one CPU busy with `yes > /dev/null`. The applet files and temporary data increased /tmp usage by 1,407 KiB. A separate 288 KiB file occupied /run. Each timed invocation of `sh check-pipeline.sh 1` included fixture creation, two- and four-stage pipelines, byte and digest checks and cleanup. We read /proc/uptime on the board around the invocation with 10 ms resolution. Each cycle ran four blocks of ten invocations. The original ran first and last, with the two candidate blocks in between. Six cycles gave 120 measurements per variant.
+The load test kept one CPU busy with `yes > /dev/null`. The applet files and temporary data increased `/tmp` usage by 1,407 KiB. A separate 288 KiB file occupied `/run`. Each timed invocation of `sh check-pipeline.sh 1` included fixture creation, two- and four-stage pipelines, byte and digest checks and cleanup. We read `/proc/uptime` on the board around the invocation with 10 ms resolution. Each cycle ran four blocks of ten invocations. The original ran first and last, with the two candidate blocks in between. Six cycles gave 120 measurements per variant.
 
 | Under load | Passed | Median | 95th percentile | Maximum |
 | --- | ---: | ---: | ---: | ---: |
 | Original | 120/120 | 360 ms | 360 ms | 360 ms |
 | Compact | 120/120 | 200 ms | 210 ms | 210 ms |
 
-Across both variants, /proc/vmstat recorded 0 direct page scans and 0 direct allocation stalls. OOM kills, pool allocation failures and user denials did not increase. Wi-Fi was up before and after each block.
+Across both variants, `/proc/vmstat` recorded 0 direct page scans and 0 direct allocation stalls. OOM kills, pool allocation failures and user denials did not increase. Wi-Fi was up before and after each block.
 
-In a separate check without the background CPU load, we started the compact pipeline script once per batch. The NOMMU pool showed 4,255,744 bytes in use after warmup and after each of three consecutive batches of 40 rounds. The load test issued each call separately from the serial shell, so that run also included changes in the shell's own memory use.
+In a separate check without the background CPU load, we started the compact pipeline script once per batch. The NOMMU pool showed 4,255,744 bytes in use after warmup and after each of three consecutive batches of 40 rounds. The load test issued each call separately from the serial shell. Its pool readings also include the live shell and other processes.
 
 ## Settings and boot scripts
 
@@ -62,9 +67,9 @@ In a separate check without the background CPU load, we started the compact pipe
 | S40network, three Wi-Fi settings | Mean of 5 | 296 ms | 186 ms |
 | S05tmpfs, parse build timestamp | Mean of 12 | 126 ms | 26 ms |
 
-The boot measurements ran isolated shell snippets with the same input and checked the result. The LP and Wi-Fi samples used a short synthetic file and the timestamp test read /etc/build-info. These results cover parsing only. They exclude hardware initialization and network association.
+The boot measurements ran isolated shell snippets with the same input and checked the result. The LP and Wi-Fi samples used a short synthetic file and the timestamp test read `/etc/build-info`. These results cover parsing only. They exclude hardware initialization and network association.
 
-The module load test for [issue #99](https://github.com/tsuyoshi-otake/m5stamp-p4-c6-linux/issues/99) replaced `insmod` with a stub and ran the load block from both S40network overlays in the board shell. For simulated statuses 0, 1, 17 and 127, the original returned 0 in every case. The revised code returned the supplied status and logged the same number on failure. We left the active driver loaded.
+The SDIO module load test for [issue #99](https://github.com/tsuyoshi-otake/m5stamp-p4-c6-linux/issues/99) replaced `insmod` with a stub and ran the load block from both S40network overlays in the board shell. For simulated statuses 0, 1, 17 and 127, the original returned 0 in every case. The revised code returned the supplied status and logged the same number on failure. We left the active driver loaded.
 
 ## Limits
 
