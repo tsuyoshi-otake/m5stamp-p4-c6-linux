@@ -2505,6 +2505,7 @@ if $lab_profile; then
 	# m3-lab USB configuration workflow.  Other profiles may read the boot
 	# image, but cannot stage a durable replacement.
 	set_config_value "${br_output}/.config" BR2_PACKAGE_BOOT_COMMIT y
+	set_config_value "${br_output}/.config" BR2_PACKAGE_BOOTSYNCD y
 	# Signed regulatory.db for country= in config.txt (#32).
 	set_config_value "${br_output}/.config" BR2_PACKAGE_WIRELESS_REGDB y
 	# <hostname>.local (#25); mdnsd/avahi need fork().
@@ -2554,6 +2555,7 @@ if $lab_profile; then
 	fi
 else
 	set_config_value "${br_output}/.config" BR2_PACKAGE_BOOT_COMMIT "# BR2_PACKAGE_BOOT_COMMIT is not set"
+	set_config_value "${br_output}/.config" BR2_PACKAGE_BOOTSYNCD "# BR2_PACKAGE_BOOTSYNCD is not set"
 	set_config_value "${br_output}/.config" BR2_PACKAGE_WIFI_QR "# BR2_PACKAGE_WIFI_QR is not set"
 	set_config_value "${br_output}/.config" BR2_PACKAGE_TOUCH_DOTS "# BR2_PACKAGE_TOUCH_DOTS is not set"
 	set_config_value "${br_output}/.config" BR2_PACKAGE_M5_KEY "# BR2_PACKAGE_M5_KEY is not set"
@@ -2772,6 +2774,7 @@ if $ssh_profile; then
 	if $lab_profile; then
 		for expected in \
 			"BR2_PACKAGE_BOOT_COMMIT=y" \
+			"BR2_PACKAGE_BOOTSYNCD=y" \
 			"BR2_PACKAGE_WIRELESS_REGDB=y" \
 			"BR2_PACKAGE_MDNS_ANSWER=y" \
 			"BR2_PACKAGE_RESPAWN=y" \
@@ -2784,6 +2787,10 @@ if $ssh_profile; then
 				exit 1
 			}
 		done
+		[[ -x "${br_output}/target/usr/lib/board/bootsyncd" ]] || {
+			echo "m3-lab check failed: native bootsyncd missing" >&2
+			exit 1
+		}
 		[[ -x "${br_output}/target/usr/sbin/boot-commit" ]] || {
 			echo "m3-lab check failed: boot commit helper missing" >&2
 			exit 1

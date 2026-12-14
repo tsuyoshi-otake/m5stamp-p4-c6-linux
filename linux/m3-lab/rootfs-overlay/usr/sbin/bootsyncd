@@ -174,11 +174,11 @@ net_changed_keys() {
 		CHANGED_KEYS=full
 		return 0
 	fi
-	seen=""
+	_cfg_seen=""
 	while IFS= read -r l || [ -n "$l" ]; do
 		k=${l%%=*}
-		case " $seen " in *" $k "*) continue ;; esac
-		seen="$seen$k "
+		case " $_cfg_seen " in *" $k "*) continue ;; esac
+		_cfg_seen="$_cfg_seen$k "
 		v=${l#*=}
 		nv=""
 		found=0
@@ -193,8 +193,8 @@ net_changed_keys() {
 	done < "$NORM_OLD"
 	while IFS= read -r nl || [ -n "$nl" ]; do
 		k=${nl%%=*}
-		case " $seen " in *" $k "*) continue ;; esac
-		seen="$seen$k "
+		case " $_cfg_seen " in *" $k "*) continue ;; esac
+		_cfg_seen="$_cfg_seen$k "
 		CHANGED_KEYS="$CHANGED_KEYS $k"
 	done < "$NORM_NEW"
 	rm -f "$NORM_NEW" "$NORM_OLD"
@@ -287,6 +287,7 @@ save_generation() {
 	NEW_HASH=""
 	read_generation || return 1
 	target=$CURRENT
+	[ -z "${EXPECTED_GENERATION:-}" ] || [ "$target" = "$EXPECTED_GENERATION" ] || return 1
 	id=$REQ_ID
 	want=$REQ_HASH
 	touch -r "$BOOT_IMG" "$SEEN_REF" || return 1
@@ -738,6 +739,33 @@ import_snapshot() {
 	return 0
 }
 
+# The native idle monitor calls these short-lived workers synchronously.
+# Reuse the same snapshot, commit and USB ownership protocol as the
+# standalone shell path. Never start another monitor from a worker.
+case "${1:-}" in
+	--save)
+		case "$2" in settle|eject) IMPORT_MODE=$2 ;; *) exit 64 ;; esac
+		EXPECTED_GENERATION=${3:?missing generation}
+		lun_state
+		case "$IMPORT_MODE:$LUN_STATE" in
+			eject:device-owned|settle:host-owned|settle:no-drive) ;;
+			*) exit 1 ;;
+		esac
+		save_generation
+		exit $? ;;
+	--return)
+		success=$2
+		RETURN_WAIT=0
+		lun_state
+		[ "$LUN_STATE" = device-owned ] || exit 0
+		return_drive
+		[ "$RETURN_WAIT" = 0 ]
+		exit $? ;;
+	--trim) autorun_trim_log; exit $? ;;
+	"") ;;
+	*) exit 64 ;;
+esac
+
 mkdir -p "$MNT_POINT"
 [ -p "$TICK_FIFO" ] || mkfifo -m 600 "$TICK_FIFO" 2>/dev/null || true
 while [ ! -f "$BOOT_IMG" ] || [ ! -x "$LUN_CTL" ]; do
@@ -778,6 +806,12 @@ if [ -s /run/.boot-processed ]; then
 		PENDING=1
 		pending_save_on
 	fi
+fi
+# The initial shell has finished recovering state. Replace it in place,
+# so init still supervises one PID and the full BusyBox heap is freed.
+# Older rootfs images can still run this script without the native helper.
+if [ -x /usr/lib/board/bootsyncd ]; then
+	exec /usr/lib/board/bootsyncd
 fi
 : > /run/.bootsync-ready
 QUIET=0

@@ -1,0 +1,5 @@
+config BR2_PACKAGE_BOOTSYNCD
+	bool "Native boot volume monitor"
+	help
+	  Watch for updates and network recovery without keeping a full
+	  BusyBox shell in the NOMMU process pool between saves.

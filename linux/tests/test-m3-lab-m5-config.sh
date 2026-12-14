@@ -8,6 +8,9 @@ set -u
 
 repo_root=$(cd -- "$(dirname -- "$0")/../.." && pwd)
 tool="$repo_root/linux/m3-lab/rootfs-overlay/usr/bin/m5-config"
+devices="$repo_root/linux/m3-lab/rootfs-overlay/usr/lib/board/m5-config-devices.sh"
+text="$repo_root/linux/m3-lab/rootfs-overlay/usr/lib/board/m5-config-text.sh"
+writer="$repo_root/linux/m3-lab/rootfs-overlay/usr/lib/board/m5-config-write.sh"
 tmp=${TMPDIR:-/tmp}/m5cfg-test.$$
 saver=""
 trap '[ -n "$saver" ] && kill "$saver" 2>/dev/null; rm -rf -- "$tmp"' EXIT HUP INT TERM
@@ -1235,14 +1238,14 @@ n=$(printf '%s' "$out" | grep -o "$escR" | wc -l)
 # in the input wait that is the difference between two idle processes
 # (m5-config + m5-key) and alloc failures.  Arithmetic $(( )) is fine;
 # the pattern below only flags a $( that does not open another (.
-_lint_fns="menu_pick tpick tconfirm tadjust ttext tpage pause item \
+_lint_fns="menu_pick tpick tconfirm tadjust ttext _ttext_load _ttext_run tpage pause item \
 _tblock _navdraw _tflash _tget say msg _tmsg nosave_note scr_clear \
 menu_wifi menu_system menu_datetime menu_display menu_brightness \
 menu_textcolor menu_sound \
 menu_ports menu_blekbd menu_power menu_lpcore menu_status menu_main \
 status_lines menu_set menu_secret menu_choose menu_adjust menu_keys \
 _blescan _ble_statuses _ble_refused _ble_list_show \
-ble_daemon_up ble_restart_daemon touch_ok _touch_init _pal_set _pal_restore set_apply trun \
+ble_daemon_up ble_restart_daemon load_writer device_menu touch_ok _touch_init _pal_set _pal_restore set_apply trun \
 cfg_get eff_file key_file keys_file eff_ssid key_explained lun_file \
 do_get is_key_line pwroff_support _cleanup _drive_clean key_maxlen \
 _kbroww _kblock _kb_keys _kb_field _kb_char _kb_hit _kb_press"
@@ -1250,7 +1253,7 @@ _lint_hit=0
 for fn in $_lint_fns; do
 	awk -v f="$fn" 'index($0, f "()") == 1 { on = 1 }
 		on { print }
-		on && /^}/ { exit }' "$tool" > "$tmp/fnbody"
+		on && /^}/ { exit }' "$text" "$tool" "$devices" "$writer" > "$tmp/fnbody"
 	[ -s "$tmp/fnbody" ] || { _lint_hit=1; bad "lint: $fn not found"; continue; }
 	grep -nE '\$\([^()]' "$tmp/fnbody" &&
 		{ _lint_hit=1; bad "lint: \$( ) inside $fn"; }
@@ -1300,7 +1303,7 @@ out=$(M5CFG_BLDIR="$tmp/bl" M5CFG_TSCRIPT="$tmp/tscr/events" \
 [ "$(cat "$tmp/bl/bl0/brightness")" = 450 ] &&
 	echo "$out" | grep -qF 'set to 45%' &&
 	! echo "$out" | grep -qi 'arithmetic' &&
-	[ "$(echo "$out" | grep -oF '== brightness ==' | wc -l)" -ge 2 ] &&
+	[ "$(echo "$out" | grep -o '== brightness ==' | wc -l)" -ge 2 ] &&
 	! echo "$out" | grep -qE '== [0-9]+ ==' &&
 	echo "$out" | grep -qF '5 .. 100' &&
 	ok "tadjust taps: -5 -5 +5 -> 45, title+range intact" ||
@@ -1330,7 +1333,7 @@ printf 'T 4 50\nT 12 10\nT 4 50\nT 1 40\nT 4 10\nT 20 10\nT 20 10\nT 20 10\nT 20
 start_saver
 out=$(M5CFG_TSCRIPT="$tmp/tscr/events" sh "$tool" menu </dev/null 2>&1)
 stop_saver
-[ "$(echo "$out" | grep -oF '== remove all m5 keys? ==' | wc -l)" -ge 2 ] &&
+[ "$(echo "$out" | grep -o '== remove all m5 keys? ==' | wc -l)" -ge 2 ] &&
 	! echo "$out" | grep -qE '== [0-9]+ ==' &&
 	ok "tconfirm: dead tap redraws the same question" ||
 	bad "tconfirm title: $out"
@@ -1347,7 +1350,7 @@ printf 'T 12 10\nT 4 10\nT 20 65\nT 20 10\nT 20 10\nT 20 10\n' \
 out=$(M5CFG_BLDIR="$tmp/bl" M5CFG_BLE_KBD="$tmp/bin/ble-kbd" \
 	M5CFG_BLELOG="$tmp/blelog" M5CFG_BLE_IN="$tmp/ble-in" \
 	M5CFG_TSCRIPT="$tmp/tscr/events" sh "$tool" menu </dev/null 2>&1)
-[ "$(echo "$out" | grep -oF '== pair which? ==' | wc -l)" -ge 2 ] &&
+[ "$(echo "$out" | grep -o '== pair which? ==' | wc -l)" -ge 2 ] &&
 	! echo "$out" | grep -qE '== [0-9]+ ==' &&
 	ok "tpick: [ more ] redraws the same title" ||
 	bad "tpick title: $out"
@@ -1584,7 +1587,7 @@ echo "$out" | grep -q 'camera' &&
 	bad "no driver: list still shows camera" ||
 	ok "no driver: list hides camera"
 # Ports menu entry exists and is gated on the driver being present.
-grep -n 'key_present camera && item 3 "camera on/off' "$tool" >/dev/null &&
+grep -n 'key_present camera && item 3 "camera on/off' "$devices" >/dev/null &&
 	ok "Ports menu item gated on key_present camera" ||
 	bad "Ports menu camera item missing/ungated"
 # S08camera gate: fake sysfs driver dir.  camera=on keeps the binding

@@ -60,7 +60,7 @@ save_result B
 # Model a bound but disconnected gadget. Connected storage must never be
 # detached by a settings command, even when the wait is interrupted.
 sed -n '/^lun_file()/,/^}/p;/^drive_available()/,/^}/p;/^reserve_drive()/,/^}/p' \
-	"$root/usr/bin/m5-config" > "$d/reserve"
+	"$root/usr/lib/board/m5-config-write.sh" > "$d/reserve"
 . "$d/reserve"
 UDC_ROOT=$d/sys
 g=$UDC_ROOT/udc0

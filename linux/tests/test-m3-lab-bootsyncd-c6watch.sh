@@ -12,7 +12,8 @@ trap 'rm -rf -- "$tmp"' EXIT HUP INT TERM
 mkdir -p "$tmp"
 
 # Source just the watches; their globals are set by reset() below.
-sed -n '/^c6_watch()/,/^}/p; /^ap_watch()/,/^}/p; /^txpw_tick()/,/^}/p; /^txpw_watch()/,/^}/p' "$daemon" > "$tmp/funcs.sh"
+sed -n '/^c6_watch()/,/^}/p; /^ap_watch()/,/^}/p; /^txpw_tick()/,/^}/p; /^txpw_watch()/,/^}/p; /^sta_watch()/,/^}/p' "$daemon" |
+	sed "s|/run/.sta-wait|$tmp/sta-wait|g" > "$tmp/funcs.sh"
 
 # The S40network stand-in records how it was called.
 cat > "$tmp/net-ctl" <<EOF
@@ -41,6 +42,8 @@ reset() {
 	TXPW_KEY=""
 	TXPW_ASKS=0
 	TXPW_WAIT=0
+	STA_WAIT=0
+	rm -f "$tmp/sta-wait"
 	rm -rf "$tmp/calls" "$tmp/log" "$tmp/lock" "$C6_OBS" "$C6_STATUS" "$TXPW_RUN" "$TXPW_DONE" "$TXPW_NET"
 }
 # link OPERSTATE IFINDEX: wlan0's sysfs files as the watch reads them
@@ -90,6 +93,16 @@ reset
 echo "status=ok" > "$C6_OBS"
 ticks 100
 want_calls "a healthy link, no request" 0
+
+# A delayed station should request DHCP only once in this window.
+: > "$tmp/sta-wait"
+link up 2
+ticks 20
+want_calls "late station rate-limits the DHCP request" 1
+grep -qx 'apply wifi_link' "$tmp/calls" || {
+	echo "FAIL: expected a targeted wifi_link apply"
+	fails=$((fails + 1))
+}
 
 # 3. A dead link: nothing after the first miss (10 s), the request after
 # the second (20 s), and it is the c6link apply.
@@ -174,7 +187,7 @@ sed -n '/^while true; do$/,/^done$/p' "$daemon" | sed -n '2,4p' | grep -q '^	c6_
 
 # 10. The watches exec nothing while the link is fine (NOMMU: an exec is
 # ~0.5 MB): no command substitution, no external program.
-if sed -n '/^c6_watch()/,/^}/p; /^ap_watch()/,/^}/p; /^txpw_tick()/,/^}/p; /^txpw_watch()/,/^}/p' "$daemon" | grep -v 'C6_NET_CTL' | grep -qE '\$\([^(]|`|grep|sed|cat '; then
+if sed -n '/^c6_watch()/,/^}/p; /^ap_watch()/,/^}/p; /^txpw_tick()/,/^}/p; /^txpw_watch()/,/^}/p; /^sta_watch()/,/^}/p' "$daemon" | grep -v 'C6_NET_CTL' | grep -qE '\$\([^(]|`|grep|sed|cat '; then
 	echo "FAIL: c6_watch/ap_watch/txpw_watch run an external program on the healthy path"
 	fails=$((fails + 1))
 else

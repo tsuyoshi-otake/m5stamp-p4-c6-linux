@@ -19,7 +19,12 @@ sed -n '/^cfg_norm()/,/^}/p;/^net_changed_keys()/,/^}/p' "$bootsync" |
 
 fails=0
 check() { # name, expected CHANGED_KEYS ("" = no change)
+	seen=8:1
 	net_changed_keys "$work/new.txt" "$work/old.txt"
+	if [ "$seen" != 8:1 ]; then
+		echo "FAIL: config diff overwrote the processed drive generation"
+		fails=$((fails + 1))
+	fi
 	got=$CHANGED_KEYS
 	if [ "$got" = "$2" ]; then
 		echo "ok: $1"

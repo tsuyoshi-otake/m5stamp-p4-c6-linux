@@ -1,0 +1,16 @@
+# Idle supervisor. The overlay retains /usr/sbin/bootsyncd as the entry
+# point and transactional worker for upgrades and standalone debugging.
+BOOTSYNCD_SITE = $(BR2_EXTERNAL_STAMP_P4_PATH)/package/bootsyncd/src
+BOOTSYNCD_SITE_METHOD = local
+BOOTSYNCD_LICENSE = GPL-2.0-only
+
+define BOOTSYNCD_BUILD_CMDS
+	$(TARGET_CC) $(TARGET_CFLAGS) -D_GNU_SOURCE -std=gnu11 -Wall -Wextra -Werror \
+		$(TARGET_LDFLAGS) -o $(@D)/bootsyncd $(@D)/bootsyncd.c $(@D)/network.c
+endef
+
+define BOOTSYNCD_INSTALL_TARGET_CMDS
+	$(INSTALL) -D -m 0755 $(@D)/bootsyncd $(TARGET_DIR)/usr/lib/board/bootsyncd
+endef
+
+$(eval $(generic-package))
