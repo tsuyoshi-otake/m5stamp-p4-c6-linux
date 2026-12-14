@@ -113,6 +113,24 @@ generate_credentials() {
 # autorun_stage (#34).
 . /usr/lib/board/autorun.sh
 
+# post-build.sh writes UTC as YYYY-MM-DDTHH:MM:SSZ. Use shell builtins
+# here so setting the clock floor needs no pipeline or subshell.
+read_build_date() {
+	bd=
+	while IFS= read -r build_line || [ -n "$build_line" ]; do
+		case "$build_line" in
+			build_date=*) stamp=${build_line#build_date=} ;;
+			*) continue ;;
+		esac
+		case "$stamp" in
+			????-??-??T??:??:??Z)
+				stamp=${stamp%Z}
+				bd="${stamp%T*} ${stamp#*T}" ;;
+		esac
+		break
+	done < "$1"
+}
+
 # The first "key=" value in config.txt (CRLF and blanks allowed).
 config_value() {
 	# This runs under set -e. A missing config still selects the defaults.
@@ -250,7 +268,7 @@ start() {
 	# Clock floor: with no RTC the time starts at 1970.  Use the build time so
 	# certificates and file times are at least plausible until NTP exists.
 	if [ "$(date +%Y)" -lt 2026 ] && [ -r /etc/build-info ]; then
-		bd=$(sed -n "s/^build_date=//p" /etc/build-info | head -n1 | tr T Z | sed "s/Z/ /;s/Z$//")
+		read_build_date /etc/build-info || bd=
 		[ -n "$bd" ] && date -s "$bd" >/dev/null 2>&1 || true
 	fi
 

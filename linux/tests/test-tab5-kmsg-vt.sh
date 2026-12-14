@@ -57,7 +57,7 @@ grep -q 'bootargs = ".* console=tty0 console=ttyGS1,115200n8 loglevel=7 ' "$dts"
 	bad "Tab5 bootargs lost loglevel=7 or the tty0/ttyGS1 consoles"
 s40="$repo_root/linux/m3-lab/rootfs-overlay/etc/init.d/S40network"
 lower=$(grep -n 'dmesg -n 4' "$s40" | head -1 | cut -d: -f1)
-load=$(grep -n 'if insmod "$KO"' "$s40" | head -1 | cut -d: -f1)
+load=$(grep -n '^[[:space:]]*insmod "\$KO"' "$s40" | head -1 | cut -d: -f1)
 [ -n "$lower" ] && [ -n "$load" ] && [ "$lower" -lt "$load" ] &&
 	ok "S40network lowers the console before it loads the Wi-Fi module" ||
 	bad "S40network: dmesg -n 4 at line '${lower:-none}', insmod at '${load:-none}'"

@@ -30,13 +30,13 @@ case "$1" in
 		echo "ES_SDIO_INSMOD_FAIL missing_ko=$KO requested_mhz=$WANT_MHZ" >&2
 		exit 70
 	}
-	if insmod "$KO" "clockspeed=$WANT_MHZ"; then
-		MODULE_SOURCE=S40
-	else
+	# hush can reset $? on entering else. Capture the failure directly.
+	insmod "$KO" "clockspeed=$WANT_MHZ" || {
 		rc=$?
 		echo "ES_SDIO_INSMOD_FAIL rc=$rc ko=$KO requested_mhz=$WANT_MHZ" >&2
 		exit "$rc"
-	fi
+	}
+	MODULE_SOURCE=S40
 	[ -r /sys/module/esp32_sdio/parameters/clockspeed ] || {
 		echo "ES_SDIO_CLOCK_FAIL module_param_unavailable source=$MODULE_SOURCE requested_mhz=$WANT_MHZ" >&2
 		exit 70
