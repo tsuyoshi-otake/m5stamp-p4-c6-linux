@@ -126,7 +126,7 @@ Every board gets its own credentials on first boot; no SSID or password is share
 
 ## Memory use and pipeline performance
 
-The [current release](https://github.com/tsuyoshi-otake/m5stamp-p4-c6-linux/releases/tag/v0.6.4) is **v0.6.4**. It speeds up 23 common commands and settings reads and reports SDIO driver load failures correctly. On [hardware after reboot](linux/tests/v0.6.4-hardware-validation-2026-12-14.md), all 120 loaded pipeline checks passed with a median of 200 ms.
+The [current release](https://github.com/tsuyoshi-otake/m5stamp-p4-c6-linux/releases/tag/v0.6.5) is **v0.6.5**. It checks FAT12 working copies, wakes the SDIO transmit thread on demand and reduces the root filesystem by 4 KiB. On [hardware after reboot](linux/tests/v0.6.5-hardware-validation-2026-12-14.md), all 120 loaded pipeline checks passed with a median of 190 ms.
 
 With network monitoring enabled, `bootsyncd` used **144 KiB** of the process pool in a 30-minute on-board test, down from 896 KiB (752 KiB saved, about 84%). The idle loop runs in C. A shell handles each drive import and exits afterward. `m5-config` loads the editor, device menus and touch keyboard only when needed. Existing commands and settings are unchanged.
 
@@ -148,10 +148,10 @@ Stamp-P4 retains the standard SLUB configuration and existing memory settings. W
 
 ### 1. Download Release Package
 
-**v0.6.4** adds compact BusyBox commands and reads each settings file once in `m5-config list`.
+**v0.6.5** validates boot images and avoids polling an empty SDIO transmit queue.
 When `m5-config` requests access, safely eject the drive on the PC within
 30 seconds. The board imports the final PC changes before editing the image.
-See the [hardware validation record](linux/tests/v0.6.4-hardware-validation-2026-12-14.md).
+See the [hardware validation record](linux/tests/v0.6.5-hardware-validation-2026-12-14.md).
 
 <!-- 55b keep -->
 > **v0.6.1** is v0.6.0 with the `wifi_txpower` setting ([Tab5 #55](https://github.com/tsuyoshi-otake/m5stack-tab5-linux/issues/55), see "Wi-Fi Configuration"):
@@ -364,8 +364,8 @@ See the [hardware validation record](linux/tests/v0.6.4-hardware-validation-2026
 > the GPL corresponding source (`*-legal-info.tar.gz`, #31).
 
 Download either the monolithic 16MB raw flash image or the partition zip package from the [Releases](https://github.com/tsuyoshi-otake/m5stamp-p4-c6-linux/releases) page:
-- **`m5stamp-p4-c6-linux-smp-v0.6.4-16mb.bin.gz`**: Full 16 MiB image for installation or recovery. **Overwrites existing settings.**
-- **`m5stamp-p4-c6-linux-smp-v0.6.4.zip`**: Individual partition binaries with automated PowerShell flash script.
+- **`m5stamp-p4-c6-linux-smp-v0.6.5-16mb.bin.gz`**: Full 16 MiB image for installation or recovery. **Overwrites existing settings.**
+- **`m5stamp-p4-c6-linux-smp-v0.6.5.zip`**: Individual partition binaries with automated PowerShell flash script.
 
 ### 2. Flash using `esptool.py`
 
@@ -406,8 +406,8 @@ and the expected C6 version before reinstalling Linux.
 
 #### Option A — overwrite all 16 MiB, including existing settings
 ```bash
-gzip -d m5stamp-p4-c6-linux-smp-v0.6.4-16mb.bin.gz
-esptool.py --chip esp32p4 --port COM10 --baud 460800 write_flash 0x0 m5stamp-p4-c6-linux-smp-v0.6.4-16mb.bin
+gzip -d m5stamp-p4-c6-linux-smp-v0.6.5-16mb.bin.gz
+esptool.py --chip esp32p4 --port COM10 --baud 460800 write_flash 0x0 m5stamp-p4-c6-linux-smp-v0.6.5-16mb.bin
 ```
 
 #### Option B — recommended for updates that keep settings
@@ -1236,9 +1236,9 @@ bash linux/release-build.sh --vendor /path/to/output --profile m3-lab
 
 ---
 
-## SHA-256 checksums for v0.6.4
+## SHA-256 checksums for v0.6.5
 
-The [hardware validation record](linux/tests/v0.6.4-hardware-validation-2026-12-14.md)
+The [hardware validation record](linux/tests/v0.6.5-hardware-validation-2026-12-14.md)
 lists the SHA-256 values of the release assets and each partition. Check
 the downloaded file against `SHA256SUMS.txt` before flashing.
 
