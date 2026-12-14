@@ -14,7 +14,7 @@ tmp=${TMPDIR:-/tmp}/wifi-txpower-test.$$
 trap 'rm -rf -- "$tmp"' EXIT HUP INT TERM
 mkdir -p "$tmp"
 
-sed -n '/^conf_get()/,/^}/p; /^txpower_board()/,/^}/p; /^txpower_want()/,/^}/p; /^txpower_apply()/,/^}/p' \
+sed -n '/^cfg_markers=/,/^}/p; /^txpower_board()/,/^}/p; /^txpower_want()/,/^}/p; /^txpower_apply()/,/^}/p' \
 	"$script" > "$tmp/funcs.sh"
 NOSPACE='s/ //g;'
 

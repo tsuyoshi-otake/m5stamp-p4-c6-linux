@@ -43,8 +43,10 @@ MNT="$RUN_DIR/.m5cfg-mnt.$$"
 APPLY_DONE="$RUN_DIR/.netapply.done"
 APPLY_WAIT="${M5CFG_APPLY_WAIT:-10}"
 _AWAIT=0
-CR=$(printf '\r')
-BOM=$(printf '\357\273\277')
+# A command substitution reloads the shell on NOMMU.
+_markers=$(printf '\r.\357\273\277')
+CR=${_markers%%.*}
+BOM=${_markers#*.}
 # A newline inside quotes: $(printf '\n') would be stripped to empty.
 NL='
 '
@@ -140,10 +142,10 @@ eff_file() { # -> EFF
 	EFF=""; return 1
 }
 
-# True when line $1 sets key $2: optional leading blanks, the key,
+# Extract the key in line $1 into _k: optional leading blanks, the key,
 # optional blanks, "=" -- the same shape conf_get matches, so a
 # "#key=..." comment never counts.
-is_key_line() {
+line_key() {
 	_line=$1
 	case "$_line" in "$BOM"*) _line=${_line#"$BOM"} ;; esac
 	case "$_line" in *=*) ;; *) return 1 ;; esac
@@ -162,12 +164,17 @@ is_key_line() {
 		esac
 	done
 	case "$_k" in *" "*|*"	"*) return 1 ;; esac
-	[ "$_k" = "$2" ]
+	return 0
+}
+
+is_key_line() {
+	line_key "$1" && [ "$_k" = "$2" ]
 }
 
 # First "key=" value in the effective file (builtins only).  Sets
 # CFG_VAL to the value with surrounding blanks trimmed.
 cfg_get() { # -> CFG_VAL
+	CFG_VAL=""
 	key_file "$1"; eff_file "$KF" || return 1
 	_found=1
 	while IFS= read -r _l || [ -n "$_l" ]; do
@@ -179,6 +186,11 @@ cfg_get() { # -> CFG_VAL
 		fi
 	done < "$EFF"
 	[ "$_found" -eq 0 ] || return 1
+	trim_value "$_v"
+}
+
+trim_value() { # -> CFG_VAL
+	_v=$1
 	while :; do
 		case "$_v" in
 			" "*|"	"*) _v=${_v#?} ;;
@@ -211,6 +223,10 @@ eff_ssid() { # -> ESSID
 	if cfg_get wifi_ssid 2>/dev/null && [ -n "$CFG_VAL" ]; then
 		ESSID=$CFG_VAL; return 0
 	fi
+	wpa_ssid
+}
+
+wpa_ssid() { # fallback after checking config.txt
 	eff_file wpa_supplicant.conf || { ESSID=""; return 1; }
 	ESSID=""
 	while IFS= read -r _l || [ -n "$_l" ]; do
@@ -271,7 +287,7 @@ do_get() { # -> DG_VAL, prints value
 	v=$CFG_VAL
 	if [ -z "$v" ]; then
 		case "$1" in
-			wifi_ssid) eff_ssid 2>/dev/null; v=$ESSID ;;
+			wifi_ssid) wpa_ssid 2>/dev/null; v=$ESSID ;;
 			wifi_mode)
 				v=sta
 				if eff_file wpa_supplicant.conf; then
@@ -283,19 +299,40 @@ do_get() { # -> DG_VAL, prints value
 						}
 					done < "$EFF"
 				fi ;;
-			wifi_txpower)
-				# Unset follows the board (11 on the Tab5, #55).
-				v=""
-				[ -r "$ETC_BOARD/wifi-txpower" ] &&
-					read -r v < "$ETC_BOARD/wifi-txpower"
-				v="${v:-auto} (board default)" ;;
+			wifi_txpower) default_txpower ;;
 		esac
 	fi
 	DG_VAL=${v:-(unset)}
 	echo "$DG_VAL"
 }
 
+default_txpower() { # -> v
+	# Unset follows the board (11 on the Tab5, #55).
+	v=""
+	[ -r "$ETC_BOARD/wifi-txpower" ] && read -r v < "$ETC_BOARD/wifi-txpower"
+	v="${v:-auto} (board default)"
+}
+
+# For list only, read each file once. Newlines delimit the first definition
+# of each managed key, including empty values. Keep only presence for secrets.
+list_read() {
+	eff_file "$1" || return 0
+	while IFS= read -r _l || [ -n "$_l" ]; do
+		_l=${_l%"$CR"}
+		line_key "$_l" && key_known "$_k" || continue
+		key_file "$_k"
+		[ "$KF" = "$1" ] || continue
+		case "$_items" in *"$NL$_k="*) continue ;; esac
+		trim_value "${_l#*=}"
+		if key_secret "$_k" && [ -n "$CFG_VAL" ]; then CFG_VAL=set; fi
+		_items=$_items$_k=$CFG_VAL$NL
+	done < "$EFF"
+}
+
 do_list() {
+	_items=$NL
+	list_read config.txt
+	list_read credentials.txt
 	for k in hostname wifi_mode wifi_ssid wifi_psk wifi_pmf channel \
 		country wifi_txpower ntp_server debug sdio_mhz ssh_password_auth watchdog \
 		deepsleep auto_reboot autorun autorun_restart \
@@ -314,16 +351,18 @@ do_list() {
 				fi
 				echo "$k = $n key(s)" ;;
 			*)
+				case "$_items" in
+					*"$NL$k="*)
+						v=${_items#*"$NL$k="}
+						v=${v%%"$NL"*} ;;
+					*) v="" ;;
+				esac
 				if key_secret "$k"; then
-					cfg_get "$k" 2>/dev/null
-					[ -n "$CFG_VAL" ] && echo "$k = (set)" || echo "$k = (unset)"
+					[ -n "$v" ] && echo "$k = (set)" || echo "$k = (unset)"
 				else
-					cfg_get "$k" 2>/dev/null || CFG_VAL=""
-					v=$CFG_VAL
 					[ -z "$v" ] && [ "$k" = wifi_ssid ] &&
-						{ eff_ssid 2>/dev/null; v=$ESSID; }
-					[ -z "$v" ] && [ "$k" = wifi_txpower ] &&
-						{ do_get wifi_txpower >/dev/null; v=$DG_VAL; }
+						{ wpa_ssid 2>/dev/null; v=$ESSID; }
+					[ -z "$v" ] && [ "$k" = wifi_txpower ] && default_txpower
 					echo "$k = ${v:-(unset)}"
 				fi ;;
 		esac

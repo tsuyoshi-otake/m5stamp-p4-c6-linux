@@ -23,10 +23,13 @@ if [ -z "${ES_SYSMARK:-}" ] && [ -x /usr/sbin/run-system ]; then
 	ES_SYSMARK=1 exec /usr/sbin/run-system "$0" "$@"
 fi
 
+# A command substitution reloads hush on NOMMU. Generate these bytes
+# once per invocation, outside the per-key substitutions.
+cfg_markers=$(printf '\r.\357\273\277')
+cfg_cr=${cfg_markers%%.*}
+cfg_bom=${cfg_markers#*.}
 conf_get() {
-	bom=$(printf '\357\273\277')
-	cr=$(printf '\r')
-	sed -n -e "1s/^$bom//" -e "s/$cr\$//" \
+	sed -n -e "1s/^$cfg_bom//" -e "s/$cfg_cr\$//" \
 		-e "/^[[:blank:]]*$1[[:blank:]]*=/{s/^[[:blank:]]*$1[[:blank:]]*=[[:blank:]]*//;${3:-}p;q;}" "$2" 2>/dev/null
 }
 

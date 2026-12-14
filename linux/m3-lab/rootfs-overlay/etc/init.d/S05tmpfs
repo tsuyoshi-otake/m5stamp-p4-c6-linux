@@ -65,6 +65,7 @@ generate_credentials() {
 	} > /boot/credentials.txt
 	if is_default_wifi /boot/wpa_supplicant.conf; then
 		psk=$(rand_str 12 "$CRED_CHARS")
+		tab='	'
 		cat > /boot/wpa_supplicant.conf <<-EOF
 		update_config=0
 		ap_scan=1
@@ -77,17 +78,17 @@ generate_credentials() {
 		#country=JP
 
 		network={
-		$(printf '\t')ssid="m5-$id"
-		$(printf '\t')mode=2
-		$(printf '\t')frequency=$((2407 + 5 * ch))
-		$(printf '\t')key_mgmt=WPA-PSK
-		$(printf '\t')proto=RSN
-		$(printf '\t')pairwise=CCMP
-		$(printf '\t')group=CCMP
-		$(printf '\t')psk="$psk"
-		$(printf '\t')# issue #4 experiment: see the comment above network={}.
-		$(printf '\t')#pairwise=TKIP
-		$(printf '\t')#group=TKIP
+		${tab}ssid="m5-$id"
+		${tab}mode=2
+		${tab}frequency=$((2407 + 5 * ch))
+		${tab}key_mgmt=WPA-PSK
+		${tab}proto=RSN
+		${tab}pairwise=CCMP
+		${tab}group=CCMP
+		${tab}psk="$psk"
+		${tab}# issue #4 experiment: see the comment above network={}.
+		${tab}#pairwise=TKIP
+		${tab}#group=TKIP
 		}
 		EOF
 		{
@@ -114,8 +115,10 @@ generate_credentials() {
 
 # The first "key=" value in config.txt (CRLF and blanks allowed).
 config_value() {
-	sed -e "s/$(printf '\r')\$//" /tmp/config.txt 2>/dev/null |
-		sed -n "s/^[ 	]*$1[ 	]*=[ 	]*//p" | head -n1 | tr -d ' 	'
+	# This runs under set -e. A missing config still selects the defaults.
+	sed -n -e "s/$lp_cr\$//" \
+		-e "/^[[:blank:]]*$1[[:blank:]]*=/{s/^[^=]*=//;s/[[:blank:]]//g;p;q;}" \
+		/tmp/config.txt 2>/dev/null || :
 }
 
 # LP core program (#59): lp_core=always (default), sleep or off, lp_program=
@@ -126,6 +129,7 @@ config_value() {
 lp_core_start() {
 	lpc=/sys/kernel/board/lp_core
 	[ -w "$lpc/control" ] || return 0
+	lp_cr=$(printf '\r')
 	lp_mode=$(config_value lp_core)
 	lp_mode=${lp_mode:-always}
 	lp_prog=$(config_value lp_program)

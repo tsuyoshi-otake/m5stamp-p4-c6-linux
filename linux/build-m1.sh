@@ -2518,6 +2518,7 @@ if $lab_profile; then
 	set_config_value "${br_output}/.config" BR2_PACKAGE_BUSYBOX_SU y
 	# awk, less, tar, wget, top, ... from a third BusyBox, loaded only when run.
 	set_config_value "${br_output}/.config" BR2_PACKAGE_BUSYBOX_TOOLS y
+	set_config_value "${br_output}/.config" BR2_PACKAGE_BUSYBOX_COMPACT y
 	# udhcpc alone in a dedicated BusyBox so the lease-lifetime process
 	# keeps ~300 KB of pool that the full image would pin (#45).
 	set_config_value "${br_output}/.config" BR2_PACKAGE_BUSYBOX_UDHCPC y
@@ -2781,6 +2782,7 @@ if $ssh_profile; then
 			"BR2_PACKAGE_BUSYBOX_DAEMONS=y" \
 			"BR2_PACKAGE_BUSYBOX_SU=y" \
 			"BR2_PACKAGE_BUSYBOX_TOOLS=y" \
+			"BR2_PACKAGE_BUSYBOX_COMPACT=y" \
 			"BR2_PACKAGE_BUSYBOX_UDHCPC=y"; do
 			grep -Fqx -- "${expected}" "${br_output}/.config" || {
 				echo "m3-lab config check failed: ${expected}" >&2
@@ -2828,6 +2830,12 @@ if $ssh_profile; then
 			echo "m3-lab check failed: busybox-su is ${su_bytes} bytes" >&2
 			exit 1
 		}
+		# Small applet images keep common pipeline stages off the two
+		# full ~440 KiB bFLT executables. Include the stack in the budget.
+		for variant in io codec; do
+			python3 "${external_root}/package/busybox-compact/compact.py" \
+				check "$variant" "${br_output}/build/busybox-compact-"*/"$variant" "${br_output}/target"
+		done
 		tools_bytes=$(stat -c %s "${br_output}/target/bin/busybox-tools")
 		(( tools_bytes < 480 * 1024 )) || {
 			echo "m3-lab check failed: busybox-tools is ${tools_bytes} bytes" >&2

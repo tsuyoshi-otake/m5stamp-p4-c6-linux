@@ -138,6 +138,45 @@ out=$(sh "$tool" get wifi_txpower 2>&1)
 [ "$out" = "auto (board default)" ] && ok "no board default: auto" ||
 	bad "get wifi_txpower without a default: $out"
 
+# list is one bounded snapshot per call: first managed definitions win, a
+# BOM/CRLF is accepted, unknown/duplicate lines are ignored, and values are
+# never evaluated as shell syntax.
+cp "$tmp/pub/config.txt" "$tmp/list-config.save"
+cp "$tmp/pub/credentials.txt" "$tmp/list-credentials.save"
+{
+	printf '\357\273\277hostname = first-name\r\n'
+	printf 'hostname=second-name\n'
+	printf 'wifi_ssid=$(touch "%s/should-not-run")\n' "$tmp"
+	printf 'root_password=wrong-file\n'
+	printf 'wifi_psk=first-secret\nwifi_psk=second-secret\n'
+} > "$tmp/pub/config.txt"
+printf 'password=first-password\npassword=second-password\ndebug=wrong-file\n' > "$tmp/pub/credentials.txt"
+rm -f "$tmp/should-not-run"
+out=$(sh "$tool" list 2>&1); rc=$?
+echo "$out" | grep -qx 'hostname = first-name' &&
+	echo "$out" | grep -qx 'wifi_psk = (set)' &&
+	echo "$out" | grep -qx 'password = (set)' &&
+	echo "$out" | grep -qx 'root_password = (unset)' &&
+	echo "$out" | grep -qx 'debug = (unset)' &&
+	echo "$out" | grep -Fqx "wifi_ssid = \$(touch \"$tmp/should-not-run\")" &&
+	! echo "$out" | grep -qE 'second-name|first-secret|first-password|second-password|second-secret|wrong-file' &&
+	[ ! -e "$tmp/should-not-run" ] &&
+	[ "$rc" -eq 0 ] &&
+	ok "list snapshots first managed values without evaluating input" ||
+	bad "list snapshot rc=$rc: $out"
+# A new invocation must not retain the previous list's values.  In
+# particular, missing credentials stay masked as unset.
+printf 'wifi_psk= \r\nwifi_psk=ignored\n' > "$tmp/pub/config.txt"
+: > "$tmp/pub/credentials.txt"
+out=$(sh "$tool" list 2>&1)
+echo "$out" | grep -qx 'hostname = (unset)' &&
+	echo "$out" | grep -qx 'wifi_psk = (unset)' &&
+	echo "$out" | grep -qx 'password = (unset)' &&
+	ok "list has no stale values when files become empty" ||
+	bad "list stale snapshot: $out"
+cp "$tmp/list-config.save" "$tmp/pub/config.txt"
+cp "$tmp/list-credentials.save" "$tmp/pub/credentials.txt"
+
 # 2. set: only the key's line changes; comments and other keys stay
 #    byte-identical.
 start_saver
