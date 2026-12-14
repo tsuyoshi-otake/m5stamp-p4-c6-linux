@@ -173,6 +173,29 @@ lp_core_start() {
 	fi
 }
 
+# The framebuffer leaves Tab5 less kernel RAM than Stamp-P4. Concurrent
+# bFLT loads can spend seconds in direct reclaim even with a free NOMMU
+# pool. Leave room for SquashFS reads and avoid speculative reads on the
+# root MTD only. Keep the larger Wi-Fi reserve on Stamp-P4.
+tune_exec_memory() {
+	min_free=1024
+	if [ -e /etc/board/default-hostname ]; then
+		min_free=768
+		if [ -r /proc/self/mountinfo ]; then
+			while read -r _ _ dev _ target options; do
+				[ "$target" = / ] || continue
+				case "$dev $options" in
+					"31:0 "*" - squashfs "*)
+						echo 0 2>/dev/null > /sys/class/bdi/31:0/read_ahead_kb || true
+						;;
+				esac
+				break
+			done < /proc/self/mountinfo
+		fi
+	fi
+	echo "$min_free" 2>/dev/null > /proc/sys/vm/min_free_kbytes || true
+}
+
 start() {
 	es_log "ES_TMPFS BEGIN"
 	mkdir -p /tmp 2>/dev/null || true
@@ -198,11 +221,7 @@ start() {
 
 	# Fix devpts ptmx permissions and optimize VM memory fragmentation
 	mount -o remount,gid=5,mode=620,ptmxmode=0666 /dev/pts 2>/dev/null || true
-	# The resident daemons fill the 6 MB nommu pool, so every exec after boot
-	# takes a 512 KB block from the 20 MB buddy heap.  A 4 MB reserve made
-	# that fail with free memory just above it and 512 KB blocks free (#23);
-	# 1 MB still leaves the Wi-Fi driver's atomic allocations headroom.
-	echo 1024 > /proc/sys/vm/min_free_kbytes 2>/dev/null || true
+	tune_exec_memory
 	echo 500 > /proc/sys/vm/vfs_cache_pressure 2>/dev/null || true
 	# Watermark boost raises min by up to 8 MB after a fragmenting allocation
 	# and only kswapd reclaim clears it.  With no swap and almost no page cache

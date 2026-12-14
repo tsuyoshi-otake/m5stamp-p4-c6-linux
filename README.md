@@ -138,6 +138,8 @@ With network monitoring enabled, `bootsyncd` used **144 KiB** of the process poo
 
 These are median increases in the NOMMU process pool on Stamp-P4 over three trials per operation. Opening a submenu or saving can require additional memory. See the [measurement procedure and test limits](linux/tests/nommu-working-set-2026-12-14.md).
 
+Stamp-P4 kept its existing memory settings after passing the same pipeline checks as Tab5. See the [two-board pipeline tests](linux/tests/pipeline-memory-2026-12-14.md).
+
 ---
 
 ## Quick Start: Flash Pre-Built Release Binaries
