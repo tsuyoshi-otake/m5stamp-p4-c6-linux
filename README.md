@@ -124,21 +124,21 @@ Every board gets its own credentials on first boot; no SSID or password is share
 
 ---
 
-## Memory use in development
+## Memory use and pipeline performance
 
-The [current release](https://github.com/tsuyoshi-otake/m5stamp-p4-c6-linux/releases/tag/v0.6.2) is **v0.6.2**. The changes below are on the development branch.
+The [current release](https://github.com/tsuyoshi-otake/m5stamp-p4-c6-linux/releases/tag/v0.6.3) is **v0.6.3**. The command-line settings tool waits for a complete apply counter, even when it reads the file during an update.
 
 With network monitoring enabled, `bootsyncd` used **144 KiB** of the process pool in a 30-minute on-board test, down from 896 KiB (752 KiB saved, about 84%). The idle loop runs in C. A shell handles each drive import and exits afterward. `m5-config` loads the editor, device menus and touch keyboard only when needed. Existing commands and settings are unchanged.
 
-| Operation | v0.6.2 | Development build | Saved |
+| Operation | v0.6.2 | Optimized build | Saved |
 | --- | ---: | ---: | ---: |
 | `m5-config get` or `list` | 1,388 KiB | 596 KiB | 792 KiB |
 | `m5-config set` at validation | 1,388 KiB | 884 KiB | 504 KiB |
 | Opening the settings menu | 1,388 KiB | 1,008 KiB | 380 KiB |
 
-These are median increases in the NOMMU process pool on Stamp-P4 over three trials per operation. Opening a submenu or saving can require additional memory. See the [measurement procedure and test limits](linux/tests/nommu-working-set-2026-12-14.md).
+These measurements from the development builds show median increases in the NOMMU process pool on Stamp-P4 over three trials per operation. Opening a submenu or saving can require additional memory. See the [measurement procedure and test limits](linux/tests/nommu-working-set-2026-12-14.md).
 
-Stamp-P4 kept its existing memory settings after passing the same pipeline checks as Tab5. See the [two-board pipeline tests](linux/tests/pipeline-memory-2026-12-14.md).
+Stamp-P4 retains the standard SLUB configuration and existing memory settings. With one CPU busy and 1,696 KiB of temporary files, all 120 pipeline rounds after reboot passed with a median of 0.36 s. See the [load test and checksums](linux/tests/v0.6.3-hardware-validation-2026-12-14.md) and the [two-board comparison](linux/tests/pipeline-memory-2026-12-14.md).
 
 ---
 
@@ -146,10 +146,10 @@ Stamp-P4 kept its existing memory settings after passing the same pipeline check
 
 ### 1. Download Release Package
 
-**v0.6.2** tracks writes across USB reconnection and retries interrupted saves.
+**v0.6.3** reduces the memory used by `bootsyncd` and `m5-config` and retains the USB reconnection and save retries introduced in v0.6.2.
 When `m5-config` requests access, safely eject the drive on the PC within
 30 seconds. The board imports the final PC changes before editing the image.
-See the [hardware validation record](linux/tests/v0.6.2-hardware-validation-2026-12-14.md).
+See the [hardware validation record](linux/tests/v0.6.3-hardware-validation-2026-12-14.md).
 
 <!-- 55b keep -->
 > **v0.6.1** is v0.6.0 with the `wifi_txpower` setting ([Tab5 #55](https://github.com/tsuyoshi-otake/m5stack-tab5-linux/issues/55), see "Wi-Fi Configuration"):
@@ -362,8 +362,8 @@ See the [hardware validation record](linux/tests/v0.6.2-hardware-validation-2026
 > the GPL corresponding source (`*-legal-info.tar.gz`, #31).
 
 Download either the monolithic 16MB raw flash image or the partition zip package from the [Releases](https://github.com/tsuyoshi-otake/m5stamp-p4-c6-linux/releases) page:
-- **`m5stamp-p4-c6-linux-smp-v0.6.2-16mb.bin.gz`**: Full 16 MiB image for installation or recovery. **Overwrites existing settings.**
-- **`m5stamp-p4-c6-linux-smp-v0.6.2.zip`**: Individual partition binaries with automated PowerShell flash script.
+- **`m5stamp-p4-c6-linux-smp-v0.6.3-16mb.bin.gz`**: Full 16 MiB image for installation or recovery. **Overwrites existing settings.**
+- **`m5stamp-p4-c6-linux-smp-v0.6.3.zip`**: Individual partition binaries with automated PowerShell flash script.
 
 ### 2. Flash using `esptool.py`
 
@@ -389,8 +389,8 @@ and the expected C6 version before reinstalling Linux.
 
 #### Option A — overwrite all 16 MiB, including existing settings
 ```bash
-gzip -d m5stamp-p4-c6-linux-smp-v0.6.2-16mb.bin.gz
-esptool.py --chip esp32p4 --port COM10 --baud 460800 write_flash 0x0 m5stamp-p4-c6-linux-smp-v0.6.2-16mb.bin
+gzip -d m5stamp-p4-c6-linux-smp-v0.6.3-16mb.bin.gz
+esptool.py --chip esp32p4 --port COM10 --baud 460800 write_flash 0x0 m5stamp-p4-c6-linux-smp-v0.6.3-16mb.bin
 ```
 
 #### Option B — recommended for updates that keep settings
@@ -1219,9 +1219,9 @@ bash linux/release-build.sh --vendor /path/to/output --profile m3-lab
 
 ---
 
-## SHA-256 checksums for v0.6.2
+## SHA-256 checksums for v0.6.3
 
-The [hardware validation record](linux/tests/v0.6.2-hardware-validation-2026-12-14.md)
+The [hardware validation record](linux/tests/v0.6.3-hardware-validation-2026-12-14.md)
 lists the SHA-256 values of the release assets and each partition. Check
 the downloaded file against `SHA256SUMS.txt` before flashing.
 
