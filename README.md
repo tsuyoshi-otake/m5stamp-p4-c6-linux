@@ -140,6 +140,8 @@ These measurements from the development builds show median increases in the NOMM
 
 Stamp-P4 retains the standard SLUB configuration and existing memory settings. With one CPU busy and 1,696 KiB of temporary files, all 120 pipeline rounds after reboot passed with a median of 0.36 s. See the [load test and checksums](linux/tests/v0.6.3-hardware-validation-2026-12-14.md) and the [two-board comparison](linux/tests/pipeline-memory-2026-12-14.md).
 
+**Development measurements on Stamp-P4.** With one CPU busy and about 1.7 MiB of temporary files, compact BusyBox commands reduced median pipeline time from 360 ms to 200 ms across 120 checks per variant. Reading each settings file once reduced median `m5-config list` time from 920 ms to 155 ms over 12 trials per variant. These [RAM-based comparisons](linux/tests/exec-speed-2026-12-14.md) used v0.6.3 as the running system. The development image uses 156 KiB more flash for the root filesystem.
+
 ---
 
 ## Quick Start: Flash Pre-Built Release Binaries
