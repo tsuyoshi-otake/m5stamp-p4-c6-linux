@@ -113,6 +113,14 @@ int main(void)
 	put(RESERVE "/pid", pid);
 	ticks(&d, 120);
 	assert(calls() == 13);
+	/* Collect a failed asynchronous worker without racing its exit. */
+	pid_t child_pid = fork();
+	assert(child_pid >= 0);
+	if (!child_pid) _exit(23);
+	siginfo_t child;
+	assert(waitid(P_PID, child_pid, &child, WEXITED | WNOWAIT) == 0);
+	reap_network();
+	assert(waitpid(child_pid, NULL, WNOHANG) == -1 && errno == ECHILD);
 	puts("PASS: native boot drive monitor");
 	return 0;
 }

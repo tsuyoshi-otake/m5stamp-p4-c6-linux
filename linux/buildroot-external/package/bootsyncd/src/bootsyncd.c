@@ -92,7 +92,25 @@ int network_request(const char *verb, const char *args)
 	mode_t mask = umask(022);
 	int rc = launch(argv, 1);
 	umask(mask);
+	if (rc < 0)
+		puts("[bootsync] could not launch network request");
 	return rc;
+}
+
+/* Only S40network runs asynchronously. Save workers are waited for by
+ * launch() before control returns to the main loop. */
+static void reap_network(void)
+{
+	int status;
+	pid_t pid;
+	while ((pid = waitpid(-1, &status, WNOHANG)) > 0) {
+		if (WIFSIGNALED(status))
+			printf("[bootsync] S40network pid %ld killed by signal %d\n",
+			       (long)pid, WTERMSIG(status));
+		else if (WIFEXITED(status) && WEXITSTATUS(status))
+			printf("[bootsync] S40network pid %ld exited with status %d\n",
+			       (long)pid, WEXITSTATUS(status));
+	}
 }
 
 static int worker(const char *action, const char *mode, const char *generation)
@@ -255,7 +273,7 @@ int main(void)
 	while (!stopping) {
 		sleep(1);
 		if (stopping) break;
-		while (waitpid(-1, NULL, WNOHANG) > 0) {}
+		reap_network();
 		network_tick();
 		if (++log_ticks == 30) {
 			log_ticks = 0;

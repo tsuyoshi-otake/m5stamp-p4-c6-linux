@@ -29,4 +29,6 @@ mkdir -p board/run board/tmp board/usr/sbin board/sys/class/udc \
 "$cc" $flags "$here/test-link-txpower.c" -o link-test
 ./link-test
 ./network
-./drive
+./drive > drive.log
+cat drive.log
+grep -q "S40network pid .* exited with status 23" drive.log
