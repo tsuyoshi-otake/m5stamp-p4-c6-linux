@@ -11,6 +11,7 @@
 #include <ctype.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -30,9 +31,12 @@
 #define TXPW_OPERSTATE_PATH ROOT "/sys/class/net/wlan0/operstate"
 #define TXPW_IFINDEX_PATH ROOT "/sys/class/net/wlan0/ifindex"
 #define STA_WAIT_PATH ROOT "/run/.sta-wait"
+#define NETDEV_PATH ROOT "/proc/net/dev"
+#define SNMP_PATH ROOT "/proc/net/snmp"
 
 #define WATCH_LINE_MAX 128
 #define TXPW_KEY_MAX (WATCH_LINE_MAX * 2 + 1)
+#define TRAFFIC_STALL_SAMPLES 3
 
 /* Implemented by the bootsyncd owner.  args is space-separated or empty. */
 extern int network_request(const char *verb, const char *args);
@@ -46,6 +50,12 @@ static unsigned int ap_tries;
 static unsigned int txpw_asks;
 static unsigned int txpw_wait;
 static unsigned int sta_wait;
+static unsigned int traffic_stall;
+static bool traffic_valid;
+static bool traffic_warned;
+static unsigned long traffic_rx;
+static unsigned long traffic_tx;
+static unsigned long traffic_retrans;
 static char txpw_key[TXPW_KEY_MAX];
 
 /* Static buffers keep the tick path's stack use negligible on NOMMU. */
@@ -138,6 +148,159 @@ static void split_words(char *text, char **first, char **rest)
 static bool has_prefix(const char *text, const char *prefix)
 {
 	return strncmp(text, prefix, strlen(prefix)) == 0;
+}
+
+/* The watcher runs serially. Reuse the log buffer for procfs samples. */
+static bool read_ulong_field(const char *text, unsigned int wanted,
+			    unsigned long *value);
+
+static bool read_wlan0_packets(unsigned long *rx_packets,
+			       unsigned long *tx_packets)
+{
+	FILE *file;
+	char *colon;
+
+	file = fopen(NETDEV_PATH, "r");
+	if (!file)
+		return false;
+	while (fgets(log_buffer, sizeof(log_buffer), file)) {
+		colon = strchr(log_buffer, ':');
+		if (!colon)
+			continue;
+		*colon = '\0';
+		trim(log_buffer);
+		if (strcmp(log_buffer, "wlan0") != 0)
+			continue;
+		if (read_ulong_field(colon + 1, 1, rx_packets) &&
+		    read_ulong_field(colon + 1, 9, tx_packets)) {
+			fclose(file);
+			return true;
+		}
+		break;
+	}
+	fclose(file);
+	return false;
+}
+
+static int word_index(const char *text, const char *wanted)
+{
+	const char *start;
+	size_t wanted_len = strlen(wanted);
+	int index = 0;
+
+	while (*text != '\0') {
+		while (isspace((unsigned char)*text))
+			text++;
+		if (*text == '\0')
+			break;
+		start = text;
+		while (*text != '\0' && !isspace((unsigned char)*text))
+			text++;
+		if ((size_t)(text - start) == wanted_len &&
+		    strncmp(start, wanted, wanted_len) == 0)
+			return index;
+		index++;
+	}
+	return -1;
+}
+
+static bool read_ulong_field(const char *text, unsigned int wanted,
+			    unsigned long *value)
+{
+	char *end;
+
+	while (*text != '\0') {
+		while (isspace((unsigned char)*text))
+			text++;
+		if (*text == '\0')
+			return false;
+		if (wanted == 0) {
+			*value = strtoul(text, &end, 10);
+			return end != text && (*end == '\0' || isspace((unsigned char)*end));
+		}
+		while (*text != '\0' && !isspace((unsigned char)*text))
+			text++;
+		wanted--;
+	}
+	return false;
+}
+
+static bool read_tcp_retrans(unsigned long *retrans)
+{
+	FILE *file;
+	int retrans_index = -1;
+
+	file = fopen(SNMP_PATH, "r");
+	if (!file)
+		return false;
+	while (fgets(log_buffer, sizeof(log_buffer), file)) {
+		trim(log_buffer);
+		if (!has_prefix(log_buffer, "Tcp:"))
+			continue;
+		if (retrans_index < 0) {
+			retrans_index = word_index(log_buffer + strlen("Tcp:"),
+						   "RetransSegs");
+			continue;
+		}
+		if (read_ulong_field(log_buffer + strlen("Tcp:"),
+				     (unsigned int)retrans_index, retrans)) {
+			fclose(file);
+			return true;
+		}
+		break;
+	}
+	fclose(file);
+	return false;
+}
+
+static void traffic_watch(void)
+{
+	unsigned long rx_packets;
+	unsigned long tx_packets;
+	unsigned long retrans;
+
+	if (strcmp(txpw_state, "up") != 0 || !read_wlan0_packets(&rx_packets, &tx_packets)) {
+		traffic_valid = false;
+		traffic_stall = 0;
+		traffic_warned = false;
+		return;
+	}
+	if (!traffic_valid) {
+		traffic_stall = 0;
+		traffic_warned = false;
+		traffic_valid = true;
+		traffic_rx = rx_packets;
+		traffic_tx = tx_packets;
+		return;
+	}
+	if (tx_packets > traffic_tx && rx_packets == traffic_rx &&
+	    read_tcp_retrans(&retrans)) {
+		if (traffic_stall == 0) {
+			traffic_retrans = retrans;
+			traffic_stall = 1;
+		} else if (retrans > traffic_retrans) {
+			if (traffic_stall < TRAFFIC_STALL_SAMPLES)
+				traffic_stall++;
+			traffic_retrans = retrans;
+		} else {
+			traffic_stall = 0;
+			traffic_warned = false;
+		}
+		if (traffic_stall == TRAFFIC_STALL_SAMPLES && !traffic_warned) {
+			/* RetransSegs is system-wide. Never restart a link on this alone. */
+			(void)snprintf(log_buffer, sizeof(log_buffer),
+				       "C6 traffic watch: wlan0 TX advances without RX for three samples "
+				       "(tx=%lu rx=%lu TCP retransmits=%lu)",
+				       tx_packets, rx_packets, retrans);
+			log_line(log_buffer);
+			traffic_warned = true;
+		}
+	} else {
+		traffic_stall = 0;
+		traffic_warned = false;
+	}
+	traffic_rx = rx_packets;
+	traffic_tx = tx_packets;
 }
 
 static void netreq_check(void)
@@ -321,8 +484,10 @@ static void c6_watch(void)
 		return;
 	}
 	if (!exists(C6_OBS_PATH) || is_dir(C6_STOCK_LOCK_PATH) ||
-	    is_dir(C6_NET_LOCK_PATH))
+	    is_dir(C6_NET_LOCK_PATH)) {
+		traffic_valid = false;
 		return;
+	}
 	if (!read_line(C6_OBS_PATH, c6_line, sizeof(c6_line)))
 		(void)snprintf(c6_line, sizeof(c6_line), "%s", "unreadable");
 	if (strcmp(c6_line, "status=ok") == 0) {
@@ -330,11 +495,13 @@ static void c6_watch(void)
 			log_line("C6 link answers again");
 		c6_miss = 0;
 		c6_tries = 0;
+		traffic_watch();
 		ap_watch();
 		txpw_watch();
 		sta_watch();
 		return;
 	}
+	traffic_valid = false;
 	if (++c6_miss < 2)
 		return;
 	c6_miss = 0;

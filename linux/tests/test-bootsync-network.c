@@ -89,6 +89,86 @@ static void ticks(unsigned int count)
 		network_tick();
 }
 
+static int capture_logs(const char *path)
+{
+	int fd;
+
+	fflush(stdout);
+	fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+	if (fd < 0)
+		fail(path);
+	return fd;
+}
+
+static void expect_log_count(const char *path, const char *needle,
+			     unsigned int expected)
+{
+	char line[512];
+	FILE *file;
+	unsigned int count = 0;
+
+	file = fopen(path, "r");
+	if (!file)
+		fail(path);
+	while (fgets(line, sizeof(line), file)) {
+		if (strstr(line, needle))
+			count++;
+	}
+	fclose(file);
+	if (count != expected)
+		fail("unexpected traffic-watch log count");
+}
+
+static void traffic(unsigned int rx, unsigned int tx, unsigned int retries)
+{
+	char line[256];
+
+	snprintf(line, sizeof(line), "  wlan0: 900 %u 0 0 0 0 0 0 1000 %u 0 0 0 0 0 0\n", rx, tx);
+	write_text(ROOT "/proc/net/dev", line);
+	snprintf(line, sizeof(line), "Ip: InReceives\nIp: 999\n"
+		 "Tcp: MaxConn InSegs OutSegs RetransSegs InErrs\n"
+		 "Tcp: -1 %u %u %u 0\n", rx, tx, retries);
+	write_text(ROOT "/proc/net/snmp", line);
+	ticks(10);
+}
+
+static void traffic_test(void)
+{
+	const char *path = ROOT "/run/traffic.log";
+	int saved = dup(STDOUT_FILENO);
+	unsigned int i;
+
+	unlink(ROOT "/run/.sta-wait");
+	write_text(ROOT "/run/wifi-txpower.done", "5 11\n");
+	write_text(ROOT "/sys/class/net/wlan0/operstate", "up\n");
+	int fd = capture_logs(path);
+	if (saved < 0 || dup2(fd, STDOUT_FILENO) < 0)
+		fail("capture logs");
+	close(fd);
+	traffic(10, 10, 0);
+	ticks(40); /* Idle. */
+	for (i = 1; i <= 4; i++)
+		traffic(10, 10 + i, 0); /* One-way UDP. */
+	traffic(10, 15, 1);
+	traffic(10, 16, 2);
+	fflush(stdout);
+	expect_log_count(path, "C6 traffic watch", 0);
+	for (i = 3; i <= 7; i++)
+		traffic(10, 14 + i, i);
+	fflush(stdout);
+	expect_log_count(path, "C6 traffic watch", 1);
+	traffic(11, 22, 7); /* RX progress re-arms the warning. */
+	for (i = 1; i <= 4; i++)
+		traffic(11, 22 + i, 7 + i);
+	fflush(stdout);
+	if (dup2(saved, STDOUT_FILENO) < 0)
+		fail("restore logs");
+	close(saved);
+	expect_log_count(path, "C6 traffic watch", 2);
+	if (request_count != 6)
+		fail("traffic watch requested a network action");
+}
+
 int main(void)
 {
 	char path[256];
@@ -96,6 +176,7 @@ int main(void)
 	make_dir(ROOT);
 	(void)snprintf(path, sizeof(path), "%s/run", ROOT); make_dir(path);
 	(void)snprintf(path, sizeof(path), "%s/proc", ROOT); make_dir(path);
+	make_dir(ROOT "/proc/net");
 	(void)snprintf(path, sizeof(path), "%s/sys", ROOT); make_dir(path);
 	(void)snprintf(path, sizeof(path), "%s/sys/class", ROOT); make_dir(path);
 	(void)snprintf(path, sizeof(path), "%s/sys/class/net", ROOT); make_dir(path);
@@ -151,6 +232,7 @@ int main(void)
 	(void)snprintf(path, sizeof(path), "%s/run/wifi-txpower.done", ROOT);
 	expect_text(path, "- 11\n");
 
+	traffic_test();
 	puts("PASS: bootsync network watches");
 	return 0;
 }
