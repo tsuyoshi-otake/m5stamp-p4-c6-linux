@@ -491,7 +491,8 @@ fi
 # The CMD52 instrumentation builds require four byte accesses and the
 # original token read path, including the per-byte retention markers.
 if [[ "$cmd52_trace" == "1" || "$cmd52_marker" == "1" ]]; then
-	rm -f -- "${external_root}/package/esp-hosted-ng/0051-sdio-trim-cmd52.patch"
+	rm -f -- "${external_root}/package/esp-hosted-ng/0051-sdio-trim-cmd52.patch" \
+		"${external_root}/package/esp-hosted-ng/0052-sdio-bulk-duplex.patch"
 fi
 # Experiment 0053 BB6: install nm-rendered esp-hosted crumb only for retention BB.
 rm -f -- "${external_root}/package/esp-hosted-ng/0026-cmd53-retention-bb6.patch"
