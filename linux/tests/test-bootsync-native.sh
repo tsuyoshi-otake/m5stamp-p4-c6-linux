@@ -5,6 +5,18 @@ here=$(cd "$(dirname "$0")" && pwd)
 src=$here/../buildroot-external/package/bootsyncd/src
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+# Exercise the actual bFLT small-program stack list before a cross build.
+mkdir -p "$work/target/usr/lib/board"
+touch "$work/target/usr/lib/board/link-txpower"
+sed -n '/for bin in usr\/lib\/board\/bootsyncd /,/^[[:space:]]*done$/p' \
+	"$here/../m3-lab/post-build.sh" > "$work/stacks"
+(
+	TARGET_DIR=$work/target
+	FLTHDR=record_stack
+	record_stack() { printf '%s %s %s\n' "$1" "$2" "$3"; }
+	. "$work/stacks"
+) > "$work/applied"
+grep -Fx -- "-s 16384 $work/target/usr/lib/board/link-txpower" "$work/applied"
 cd "$work"
 flags="-std=gnu11 -D_GNU_SOURCE -Wall -Wextra -Werror -Os"
 cc=${CC:-cc}

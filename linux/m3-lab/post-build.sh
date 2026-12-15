@@ -57,6 +57,7 @@ for path in \
 	"${TARGET_DIR}/usr/lib/micropython/lpcore.py" \
 	"${TARGET_DIR}/usr/lib/board/autorun.sh" \
 	"${TARGET_DIR}/usr/lib/board/bootsyncd" \
+	"${TARGET_DIR}/usr/lib/board/link-txpower" \
 	"${TARGET_DIR}/usr/lib/board/credentials.sh" \
 	"${TARGET_DIR}/usr/lib/board/m5-config-write.sh" \
 	"${TARGET_DIR}/usr/lib/board/m5-config-text.sh" \
@@ -228,7 +229,8 @@ if [ -x "${FLTHDR}" ]; then
 		fi
 	done
 	# Small helpers only need BusyBox's floor.
-	for bin in usr/lib/board/bootsyncd usr/sbin/respawn usr/sbin/mdnsd usr/sbin/run-system \
+	for bin in usr/lib/board/bootsyncd usr/lib/board/link-txpower \
+		usr/sbin/respawn usr/sbin/mdnsd usr/sbin/run-system \
 		usr/bin/wifi-qr usr/bin/touch-dots usr/bin/m5-key \
 		usr/bin/hci-scan usr/bin/hci-adv \
 		usr/bin/ble-kbd \

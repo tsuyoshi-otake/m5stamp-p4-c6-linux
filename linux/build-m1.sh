@@ -2799,6 +2799,10 @@ if $ssh_profile; then
 			echo "m3-lab check failed: native bootsyncd missing" >&2
 			exit 1
 		}
+		[[ -x "${br_output}/target/usr/lib/board/link-txpower" ]] || {
+			echo "m3-lab check failed: link TX power helper missing" >&2
+			exit 1
+		}
 		[[ -x "${br_output}/target/usr/sbin/boot-commit" ]] || {
 			echo "m3-lab check failed: boot commit helper missing" >&2
 			exit 1
