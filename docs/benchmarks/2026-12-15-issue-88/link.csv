@@ -1,0 +1,13 @@
+case,pings_of_10,ssh1_ms,ssh2_ms,ssh3_ms,ssh4_ms,log_errors
+original-dual0,10,391,157,156,172,0
+original-dual1,10,390,172,171,156,0
+original-dual2,10,391,156,156,171,0
+original,10,406,172,156,157,0
+fixed-dual0,10,313,141,157,156,0
+fixed-dual1,10,328,234,156,157,0
+fixed-dual2,10,312,250,172,172,0
+fixed,10,328,234,157,156,0
+fixed-overlap,10,313,250,172,172,0
+repeat-dual0,10,312,250,172,156,0
+repeat-dual1,10,390,156,172,157,0
+repeat-dual2,10,312,234,172,157,0
