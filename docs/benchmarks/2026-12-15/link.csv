@@ -1,0 +1,12 @@
+case,success,pings,sdio_MHz,banner1_ms,banner2_ms,banner3_ms,banner4_ms
+old,10,10,5,313,235,266,266
+old-reconnect,10,10,5,328,218,281,266
+new,10,10,5,343,235,157,156
+new-reconnect,10,10,5,329,235,156,172
+oldB,10,10,5,313,250,250,266
+oldB-reconnect,10,10,5,406,235,250,266
+newB,10,10,5,328,235,172,172
+newB-reconnect,10,10,5,297,141,156,172
+guard-end0,10,10,5,390,156,171,156
+guard-end1,10,10,5,406,156,156,156
+speed,10,10,5,312,234,156,157
