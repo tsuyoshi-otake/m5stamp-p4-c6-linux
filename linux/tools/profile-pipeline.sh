@@ -8,7 +8,8 @@ mode=${3:-load}
 case "$rounds" in ''|0|*[!0-9]*) exit 2 ;; esac
 case "$mode" in load|idle) ;; *) exit 2 ;; esac
 [ -r "$script" ] || exit 2
-dir=$(mktemp -d /tmp/pipe-profile.XXXXXX)
+dir=$(mktemp -d /tmp/pipe-profile.XXXXXX) || exit 1
+case "$dir" in /tmp/pipe-profile.??????) [ -d "$dir" ] || exit 1 ;; *) exit 1 ;; esac
 pad=
 worker=
 cleanup() {
@@ -50,7 +51,8 @@ sample() {
 
 sample start
 if [ "$mode" = load ]; then
-	pad=$(mktemp /run/pipe-profile.XXXXXX)
+	pad=$(mktemp /run/pipe-profile.XXXXXX) || { pad=; exit 1; }
+	case "$pad" in /run/pipe-profile.??????) [ -f "$pad" ] || exit 1 ;; *) pad=; exit 1 ;; esac
 	dd if=/dev/zero of="$dir/fill" bs=1024 count=1408 2>/dev/null
 	sample ramdisk
 	dd if=/dev/zero of="$pad" bs=1024 count=288 2>/dev/null

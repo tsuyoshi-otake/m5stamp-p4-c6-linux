@@ -1,4 +1,4 @@
-"""Restrict two small BusyBox builds to applets from the matching parent."""
+"""Restrict small BusyBox builds to applets from the matching parent."""
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -9,9 +9,10 @@ import sys
 APPLETS = {
     "io": "cat cp dd echo head ln md5sum mktemp mv printf rm sha256sum sleep "
           "tail tee tr uniq wc xxd yes",
-    "codec": "cmp gzip gunzip",
+    "codec": "cmp gzip gunzip timeout",
+    "net": "nc",
 }
-PARENT = {"io": "busybox", "codec": "busybox-tools"}
+PARENT = {"io": "busybox", "codec": "busybox-tools", "net": "busybox"}
 COMMON = """
     DESKTOP INCLUDE_SUSv2 LONG_OPTS LFS TIME64 STATIC NOMMU STATIC_LIBGCC
     NO_DEBUG_LIB FEATURE_BUFFERS_USE_MALLOC MONOTONIC_SYSCALL
@@ -27,9 +28,10 @@ FEATURES = {
         FEATURE_FANCY_TAIL FEATURE_TEE_USE_BLOCK_IO FEATURE_TR_CLASSES
         FEATURE_TR_EQUIV FEATURE_WC_LARGE
     """,
+    "net": "NC_SERVER NC_EXTRA NC_110_COMPAT FEATURE_IPV6 FEATURE_PREFER_IPV4_ADDRESS",
     "codec": """
         FEATURE_GZIP_DECOMPRESS FEATURE_GZIP_LEVELS FEATURE_GZIP_LONG_OPTIONS
-        FEATURE_GUNZIP_LONG_OPTIONS GZIP_FAST
+        FEATURE_GUNZIP_LONG_OPTIONS GZIP_FAST FLOAT_DURATION
     """,
 }
 

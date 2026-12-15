@@ -23,7 +23,9 @@ class Compact(unittest.TestCase):
         names = bb["APPLETS"][profile].split()
         desktop = "CONFIG_DESKTOP=y" if profile == "codec" else "# CONFIG_DESKTOP is not set"
         config = [desktop, "CONFIG_NOMMU=y", "CONFIG_FEATURE_SUID=y",
-                  "CONFIG_HUSH=y", "CONFIG_SU=y", "CONFIG_FEATURE_CATN=y"]
+                  "CONFIG_HUSH=y", "CONFIG_SU=y", "CONFIG_FEATURE_CATN=y",
+                  "CONFIG_NC_SERVER=y", "# CONFIG_NC_EXTRA is not set",
+                  "# CONFIG_FLOAT_DURATION is not set"]
         config.extend("CONFIG_" + name.upper() + "=y" for name in names)
         (self.src / ".config").write_text("\n".join(config) + "\n")
         (self.out / ".config").write_text("# CONFIG_HUSH is not set\n")
@@ -43,6 +45,22 @@ class Compact(unittest.TestCase):
         cfg.write_text(cfg.read_text().replace("CONFIG_FEATURE_CATN=y", ""))
         with self.assertRaises(SystemExit):
             bb["verify"]("io", self.out, self.src)
+
+    def test_net_options(self):
+        self.prepare("net")
+        cfg = self.out / ".config"
+        self.assertIn("CONFIG_NC_SERVER=y", cfg.read_text())
+        self.assertIn("# CONFIG_NC_EXTRA is not set", cfg.read_text())
+        cfg.write_text(cfg.read_text().replace("CONFIG_NC_SERVER=y", ""))
+        with self.assertRaises(SystemExit):
+            bb["verify"]("net", self.out, self.src)
+
+    def test_timeout_parent_and_patch(self):
+        self.prepare("codec")
+        self.assertIn("CONFIG_TIMEOUT=y", (self.out / ".config").read_text())
+        self.assertEqual(bb["PARENT"]["codec"], "busybox-tools")
+        patch = next((PKG.parent / "busybox-tools").glob("0001-timeout-*.patch"))
+        self.assertIn(patch.name, (PKG / "busybox-compact.mk").read_text())
 
     def test_missing_applet(self):
         self.prepare("codec")

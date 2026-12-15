@@ -5,7 +5,11 @@ set -o pipefail
 rounds=${1:-3}
 case "$rounds" in *[!0-9]*|'') exit 2 ;; esac
 [ "$rounds" -gt 0 ] || exit 2
-dir=$(mktemp -d /tmp/check-pipeline.XXXXXX)
+dir=$(mktemp -d /tmp/check-pipeline.XXXXXX) || exit 1
+case "$dir" in
+	/tmp/check-pipeline.??????) [ -d "$dir" ] || exit 1 ;;
+	*) echo 'Cannot create pipeline work directory' >&2; exit 1 ;;
+esac
 trap 'rm -rf "$dir"' EXIT
 trap 'exit 1' HUP INT TERM
 

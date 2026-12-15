@@ -2837,7 +2837,9 @@ if $ssh_profile; then
 		}
 		# Small applet images keep common pipeline stages off the two
 		# full ~440 KiB bFLT executables. Include the stack in the budget.
-		for variant in io codec; do
+		compact_variants=(io codec)
+		if $lab_tools; then compact_variants+=(net); fi
+		for variant in "${compact_variants[@]}"; do
 			python3 "${external_root}/package/busybox-compact/compact.py" \
 				check "$variant" "${br_output}/build/busybox-compact-"*/"$variant" "${br_output}/target"
 		done

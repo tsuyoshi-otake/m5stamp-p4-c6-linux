@@ -3,5 +3,6 @@ config BR2_PACKAGE_BUSYBOX_COMPACT
 	depends on BR2_PACKAGE_BUSYBOX_TOOLS
 	help
 	  On NOMMU, every pipeline stage loads its entire executable.
-	  Use smaller non-setuid images for common file, stream and gzip
-	  commands. The original multicall binaries retain their applets.
+	  Use smaller non-setuid images for file, stream, compression and
+	  timeout commands, plus nc in lab images. The original multicall
+	  binaries retain their applets.
