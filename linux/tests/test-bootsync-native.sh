@@ -13,5 +13,8 @@ cc=${CC:-cc}
 "$cc" $flags "$here/test-bootsync-drive.c" -o drive
 mkdir -p board/run board/tmp board/usr/sbin board/sys/class/udc \
 	board/sys/module/usb_f_mass_storage/parameters udc-device/udc/u/gadget/lun0
+"$cc" $flags "$src/txpower.c" -o txpower
+"$cc" $flags "$here/test-link-txpower.c" -o link-test
+./link-test
 ./network
 ./drive

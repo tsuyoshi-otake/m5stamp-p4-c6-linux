@@ -7,10 +7,13 @@ BOOTSYNCD_LICENSE = GPL-2.0-only
 define BOOTSYNCD_BUILD_CMDS
 	$(TARGET_CC) $(TARGET_CFLAGS) -D_GNU_SOURCE -std=gnu11 -Wall -Wextra -Werror \
 		$(TARGET_LDFLAGS) -o $(@D)/bootsyncd $(@D)/bootsyncd.c $(@D)/network.c
+	$(TARGET_CC) $(TARGET_CFLAGS) -D_GNU_SOURCE -std=gnu11 -Wall -Wextra -Werror \
+		$(TARGET_LDFLAGS) -o $(@D)/link-txpower $(@D)/txpower.c
 endef
 
 define BOOTSYNCD_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(@D)/bootsyncd $(TARGET_DIR)/usr/lib/board/bootsyncd
+	$(INSTALL) -D -m 0755 $(@D)/link-txpower $(TARGET_DIR)/usr/lib/board/link-txpower
 endef
 
 $(eval $(generic-package))

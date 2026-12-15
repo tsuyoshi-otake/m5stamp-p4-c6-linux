@@ -15,7 +15,7 @@ trap 'rm -rf -- "$tmp"' EXIT HUP INT TERM
 mkdir -p "$tmp"
 
 sed -n '/^cfg_markers=/,/^}/p; /^txpower_board()/,/^}/p; /^txpower_want()/,/^}/p; /^txpower_apply()/,/^}/p' \
-	"$script" > "$tmp/funcs.sh"
+	"$script" | sed 's|/usr/lib/board/link-txpower|"$tmp/helper"|g' > "$tmp/funcs.sh"
 NOSPACE='s/ //g;'
 
 TXPW_RUN="$tmp/run"
@@ -164,6 +164,53 @@ IW_FAIL=1
 o=$(txpower_apply pre "$CFG")
 [ "$o" = "M3-lab: could not set the Wi-Fi TX power limit before the scan (11 dBm)" ] &&
 	pass "pre: a failure is said on start()'s output" || fail "pre fail: '$o'"
+
+# Same parser as conf_get, including first match and a missing final LF.
+setup "hostname=x" 11 up 21
+printf '\357\273\277\t wifi_txpower \t= \t1 5 \r\nwifi_txpower=8' > "$CFG"
+txpower_want "$CFG"
+[ "$TXPW" = 15 ] && pass "BOM, CRLF and the first key" || fail "first value: $TXPW"
+printf ' #wifi_txpower=8\nwifi_txpower_extra=20\nwifi_txpower=13' > "$CFG"
+txpower_want "$CFG"
+[ "$TXPW" = 13 ] && pass "ignore comments and partial keys, no final LF" || fail "last value: $TXPW"
+
+# The native helper is called only after link authorization. The driver
+# reports a cached value. Do not accept a reply for a replaced link.
+cat > "$tmp/helper" <<'EOF'
+#!/bin/sh
+echo "helper $*" >> "$TROOT/log"
+case "$RESULT" in
+  fail) exit 1 ;;
+  replace) echo 37 > "$TROOT/net/ifindex" ;;
+  down) echo dormant > "$TROOT/net/operstate" ;;
+esac
+exit 0
+EOF
+chmod +x "$tmp/helper"
+TROOT=$tmp
+export TROOT RESULT
+RESULT=ok
+setup "wifi_txpower=13" 11 dormant 21
+txpower_apply live "$CFG"
+[ ! -s "$tmp/log" ] && file_is "$TXPW_RUN" 13 && pass "no helper during handshake" ||
+	fail "ran link helper before authorization"
+echo up > "$TXPW_NET/operstate"
+txpower_apply live "$CFG"
+log_has "helper 21 13" && ! log_has "iw " && file_is "$TXPW_DONE" "21 13" &&
+	pass "one verified helper instead of the iw pipeline" || fail "verified limit"
+for RESULT in fail replace down; do
+	setup "wifi_txpower=13" 11 up 21
+	echo '21 13' > "$TXPW_DONE"
+	txpower_apply live "$CFG"
+	file_is "$TXPW_DONE" "- 13" && ! log_has "iw " &&
+		pass "retry on $RESULT" || fail "accepted $RESULT"
+done
+RESULT=ok
+setup "wifi_txpower=auto" 11 up 21
+echo "21 11" > "$TXPW_DONE"
+txpower_apply live "$CFG"
+log_has "iw dev wlan0 set txpower auto" && ! log_has "helper " && [ ! -f "$TXPW_DONE" ] &&
+	pass "auto still removes the cap" || fail "auto after helper"
 
 # 11. start() sets the cap before wpa_supplicant starts (station and
 # SoftAP), right after the station's association and right after a SoftAP

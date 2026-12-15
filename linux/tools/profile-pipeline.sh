@@ -1,10 +1,15 @@
 #!/bin/sh
 # Run on the serial console. Leave existing Wi-Fi settings intact.
-# sh profile-pipeline.sh /tmp/check-pipeline.sh [rounds] [load|idle]
+# sh profile-pipeline.sh /tmp/check-pipeline.sh [rounds] [load|idle] [io]
 set -e
 script=$1
 rounds=${2:-120}
 mode=${3:-load}
+# Optional block counters bracket the timed command without an extra exec.
+io=${4:-}
+case "$io" in ''|io) ;; *) exit 2 ;; esac
+flash=/sys/class/block/mtdblock0/stat
+[ -r "$flash" ] || io=''
 case "$rounds" in ''|0|*[!0-9]*) exit 2 ;; esac
 case "$mode" in load|idle) ;; *) exit 2 ;; esac
 [ -r "$script" ] || exit 2
@@ -29,7 +34,7 @@ sample() {
 	echo "phase $1 $now"
 	while read key val rest; do
 		case "$key" in
-			pgscan_direct|allocstall_normal|oom_kill|pgscan_kswapd) echo "$key $val" ;;
+			pgscan_direct|allocstall_normal|oom_kill|pgscan_kswapd|workingset_refault_file|pgpgin) echo "$key $val" ;;
 		esac
 	done </proc/vmstat
 	while read key val rest; do
@@ -65,10 +70,16 @@ fi
 sample ready
 i=0
 while [ "$i" -lt "$rounds" ]; do
+	if [ "$io" = io ]; then
+		read -r _ _ sectors0 time0 _ < "$flash" || io=''
+	fi
 	read before rest </proc/uptime
 	sh "$script" 1 >/dev/null || exit 1
 	read after rest </proc/uptime
 	i=$((i+1))
+	if [ "$io" = io ] && read -r _ _ sectors time_ms _ < "$flash"; then
+		echo "flash $i $((sectors-sectors0)) $((time_ms-time0))"
+	fi
 	echo "round $i $before $after"
 	if [ "$i" -eq 1 ]; then sample first; fi
 done

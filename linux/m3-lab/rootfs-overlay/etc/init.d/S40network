@@ -301,7 +301,32 @@ txpower_board() {
 # keeps a bad value off the console.
 txpower_want() {
 	tv=""
-	[ -f "$1" ] && tv=$(conf_get wifi_txpower "$1" "$NOSPACE")
+	# Avoid a second hush image and sed on every link recovery. Keep
+	# conf_get's first-match, BOM, CRLF and NOSPACE semantics.
+	if [ -f "$1" ]; then
+		tx_first=1
+		while IFS= read -r tx_line || [ -n "$tx_line" ]; do
+			if [ "$tx_first" = 1 ]; then
+				tx_line=${tx_line#"$cfg_bom"}
+				tx_first=0
+			fi
+			case "$tx_line" in *wifi_txpower*=*) ;; *) continue ;; esac
+			tx_key=${tx_line%%=*}
+			while :; do case "$tx_key" in [" 	"]*) tx_key=${tx_key#?} ;; *) break ;; esac; done
+			while :; do case "$tx_key" in *[" 	"]) tx_key=${tx_key%?} ;; *) break ;; esac; done
+			[ "$tx_key" = wifi_txpower ] || continue
+			tx_val=${tx_line#*=}
+			tx_val=${tx_val%"$cfg_cr"}
+			while :; do case "$tx_val" in [" 	"]*) tx_val=${tx_val#?} ;; *) break ;; esac; done
+			while :; do
+				case "$tx_val" in
+					*" "*) tv="$tv${tx_val%% *}"; tx_val=${tx_val#* } ;;
+					*) tv="$tv$tx_val"; break ;;
+				esac
+			done
+			break
+		done < "$1"
+	fi
 	case "$tv" in
 		'') txpower_board ;;
 		auto) TXPW="" ;;
@@ -340,7 +365,7 @@ txpower_apply() {
 		fi
 		return 0
 	fi
-	rm -f "$TXPW_RUN.auto"
+	[ ! -e "$TXPW_RUN.auto" ] || rm -f "$TXPW_RUN.auto"
 	to=""
 	ti=""
 	read -r to < "$TXPW_NET/operstate" 2>/dev/null
@@ -348,6 +373,27 @@ txpower_apply() {
 	# Not connected (sta_authorized): bootsyncd asks again once the
 	# station associates.
 	[ "$1" = up ] || [ "$to" = up ] || return 0
+	# The reconnect worker used to launch iw twice, a command
+	# substitution and sed alongside the user workload. On NOMMU
+	# each process needs its own copy of the executable. Use one
+	# small helper under the existing network lock.
+	if [ -x /usr/lib/board/link-txpower ]; then
+		if /usr/lib/board/link-txpower "$ti" "$TXPW"; then
+			read -r ti_after < "$TXPW_NET/ifindex" 2>/dev/null || ti_after=
+			read -r to_after < "$TXPW_NET/operstate" 2>/dev/null || to_after=
+			if [ "$ti" = "$ti_after" ] && [ -n "$ti" ] &&
+			   { [ "$to_after" = up ] || { [ "$1" = up ] && [ "$to" = "$to_after" ]; }; }; then
+				echo "$ti $TXPW" > "$TXPW_DONE" 2>/dev/null || true
+				net_note "M3-lab: Wi-Fi TX power limit $TXPW dBm (driver verified)"
+				return 0
+			fi
+		fi
+		# Invalidate an older success, including one on the same ifindex.
+		echo "- $TXPW" > "$TXPW_DONE" 2>/dev/null || true
+		net_note "M3-lab: could not verify the Wi-Fi TX power limit ($TXPW dBm); will retry"
+		return 0
+	fi
+	# Older and minimal images can still use iw.
 	if iw dev wlan0 set txpower limit "$((TXPW * 100))" 2>/dev/null; then
 		tg=$(iw dev wlan0 info 2>/dev/null | sed -n 's/.*txpower \([0-9]*\).*/\1/p')
 		if [ -z "$tg" ] || [ "$tg" = "$TXPW" ]; then
