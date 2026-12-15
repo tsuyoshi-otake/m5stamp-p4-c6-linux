@@ -13,10 +13,14 @@ mkdir -p etc/board proc/self proc/sys/vm sys/class/bdi/31:0 sys/class/bdi/179:0
 ra=sys/class/bdi/31:0/read_ahead_kb
 sd=sys/class/bdi/179:0/read_ahead_kb
 vm=proc/sys/vm/min_free_kbytes
+bg=proc/sys/vm/dirty_background_ratio
+limit=proc/sys/vm/dirty_ratio
 echo 128 > "$sd"
 check() {
 	echo 128 > "$ra"
 	echo 4096 > "$vm"
+	echo 10 > "$bg"
+	echo 20 > "$limit"
 	tune_exec_memory
 	test "$(cat "$vm")" = "$1"
 	test "$(cat "$ra")" = "$2"
@@ -25,8 +29,12 @@ check() {
 
 echo '1 0 31:0 / / ro,relatime - squashfs /dev/root ro' > proc/self/mountinfo
 check 1024 128  # Stamp-P4
+test "$(cat "$bg")" = 10
+test "$(cat "$limit")" = 20
 touch etc/board/default-hostname
 check 768 0     # Tab5
+test "$(cat "$bg")" = 5
+test "$(cat "$limit")" = 10
 echo '2 1 31:0 / /mnt ro - squashfs /dev/mtdblock0 ro' > proc/self/mountinfo
 echo '1 0 179:0 / / ro - squashfs /dev/root ro' >> proc/self/mountinfo
 check 768 128
@@ -40,7 +48,7 @@ rmdir sys/class/bdi/31:0
 echo 4096 > "$vm"
 tune_exec_memory
 test "$(cat "$vm")" = 768
-rm "$vm"
+rm "$vm" "$bg" "$limit"
 rmdir proc/sys/vm
 tune_exec_memory
 echo 'PASS: pipeline memory settings'

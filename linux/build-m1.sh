@@ -488,6 +488,11 @@ if [[ "$cmd52_marker" == "1" ]]; then
 	cp -- "$shot_gate_patch" \
 		"${external_root}/package/esp-hosted-ng/0031-sdio-cmd52-shot-gate.patch"
 fi
+# The CMD52 instrumentation builds require four byte accesses and the
+# original token read path, including the per-byte retention markers.
+if [[ "$cmd52_trace" == "1" || "$cmd52_marker" == "1" ]]; then
+	rm -f -- "${external_root}/package/esp-hosted-ng/0051-sdio-trim-cmd52.patch"
+fi
 # Experiment 0053 BB6: install nm-rendered esp-hosted crumb only for retention BB.
 rm -f -- "${external_root}/package/esp-hosted-ng/0026-cmd53-retention-bb6.patch"
 if [[ "${CMD53_RETENTION_BB:-0}" == "1" ]]; then

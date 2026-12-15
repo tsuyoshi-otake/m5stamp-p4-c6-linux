@@ -203,6 +203,11 @@ tune_exec_memory() {
 	min_free=1024
 	if [ -e /etc/board/default-hostname ]; then
 		min_free=768
+		# On the smaller Tab5 kernel heap, an ext2 write can dirty
+		# cache pages and allocate brd backing pages in the same burst.
+		# Start writeback sooner, keeping the existing network reserve.
+		echo 5 2>/dev/null > /proc/sys/vm/dirty_background_ratio || true
+		echo 10 2>/dev/null > /proc/sys/vm/dirty_ratio || true
 		if [ -r /proc/self/mountinfo ]; then
 			while read -r _ _ dev _ target options; do
 				[ "$target" = / ] || continue
