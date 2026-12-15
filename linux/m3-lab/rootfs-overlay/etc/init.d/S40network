@@ -342,25 +342,37 @@ txpower_want() {
 # changes nothing), else only on an authorized station link; $2 =
 # config.txt.
 txpower_apply() {
+	tp_file="$TXPW_RUN.pre"
 	if [ "$1" = pre ]; then
 		txpower_want "$2" quiet
 		{ [ -n "$TXPW" ] && echo "$TXPW"; } > "$TXPW_RUN" 2>/dev/null || true
 		[ -n "$TXPW" ] || return 0
-		iw dev wlan0 set txpower limit "$((TXPW * 100))" 2>/dev/null ||
+		if iw dev wlan0 set txpower limit "$((TXPW * 100))" 2>/dev/null; then
+			echo "$TXPW" > "$tp_file" 2>/dev/null || true
+		else
 			echo "M3-lab: could not set the Wi-Fi TX power limit before the scan ($TXPW dBm)"
+		fi
 		return 0
 	fi
 	txpower_want "$2"
 	# An empty file says auto.
 	{ [ -n "$TXPW" ] && echo "$TXPW"; } > "$TXPW_RUN" 2>/dev/null || true
 	tl=""
+	pl=""
 	[ -f "$TXPW_DONE" ] && read -r _ tl < "$TXPW_DONE" 2>/dev/null
+	[ -f "$tp_file" ] && read -r pl < "$tp_file" 2>/dev/null
 	if [ -z "$TXPW" ]; then
 		# auto: only a cap set earlier this boot needs undoing.
-		[ -n "$tl" ] || return 0
+		[ -n "$tl$pl" ] || return 0
 		: > "$TXPW_RUN.auto"
+		# A pre-scan cap can precede the first completed handshake.
+		if [ -n "$pl" ]; then
+			to=""
+			read -r to < "$TXPW_NET/operstate" 2>/dev/null
+			[ "$1" = up ] || [ "$to" = up ] || return 0
+		fi
 		if iw dev wlan0 set txpower auto 2>/dev/null; then
-			rm -f "$TXPW_DONE" "$TXPW_RUN.auto"
+			rm -f "$TXPW_DONE" "$tp_file" "$TXPW_RUN.auto"
 			net_note "M3-lab: Wi-Fi TX power back to the C6 default"
 		fi
 		return 0
@@ -384,6 +396,7 @@ txpower_apply() {
 			if [ "$ti" = "$ti_after" ] && [ -n "$ti" ] &&
 			   { [ "$to_after" = up ] || { [ "$1" = up ] && [ "$to" = "$to_after" ]; }; }; then
 				echo "$ti $TXPW" > "$TXPW_DONE" 2>/dev/null || true
+				[ ! -e "$tp_file" ] || rm -f "$tp_file"
 				net_note "M3-lab: Wi-Fi TX power limit $TXPW dBm (driver verified)"
 				return 0
 			fi
@@ -398,6 +411,7 @@ txpower_apply() {
 		tg=$(iw dev wlan0 info 2>/dev/null | sed -n 's/.*txpower \([0-9]*\).*/\1/p')
 		if [ -z "$tg" ] || [ "$tg" = "$TXPW" ]; then
 			echo "${ti:--} $TXPW" > "$TXPW_DONE" 2>/dev/null || true
+			[ ! -e "$tp_file" ] || rm -f "$tp_file"
 			net_note "M3-lab: Wi-Fi TX power limit $TXPW dBm (the C6 reports $tg dBm)"
 		else
 			echo "- $TXPW" > "$TXPW_DONE" 2>/dev/null || true
@@ -964,6 +978,7 @@ apply_wpa_hup() {
 		# stopped before DHCP and there is no client to renew: correcting
 		# the PSK would leave the link up with no address.
 		if run_dhcp; then
+			rm -f /run/.sta-wait
 			sync_time
 		else
 			dhcp_failed
@@ -1133,9 +1148,21 @@ net_dispatch() {
 				done
 				txpower_apply live "$tf" ;;
 			wifi_link)
-				if [ -f /run/.sta-wait ] && sta_authorized && ! proc_running udhcpc; then
-					if run_dhcp; then rm -f /run/.sta-wait; sync_time; else dhcp_failed; fi
-					ssh_restart
+				if [ -f /run/.sta-wait ] && sta_authorized; then
+					if proc_running udhcpc; then
+						o=$(ifconfig wlan0 2>/dev/null)
+						case "$o" in
+						*"inet addr:0.0.0.0"*) ;;
+						*"inet addr:"*) rm -f /run/.sta-wait; sync_time; ssh_restart ;;
+						esac
+					elif run_dhcp; then
+						rm -f /run/.sta-wait
+						sync_time
+						ssh_restart
+					else
+						dhcp_failed
+						ssh_restart
+					fi
 				fi ;;
 			channel)
 				# A different SoftAP frequency means rebuilding the AP;
@@ -1200,6 +1227,7 @@ net_apply() {
 	if ! echo "$*" > "$NET_PENDING.tmp.$$" ||
 	   ! mv -f "$NET_PENDING.tmp.$$" "$NET_PENDING.req.$$.$ns"; then
 		echo "cannot queue network settings" >&2
+		net_note "M3-lab: cannot queue network settings"
 		return 1
 	fi
 	# The holder may already be past its last pending check; retry once so a
@@ -1209,13 +1237,14 @@ net_apply() {
 		if ! net_acquire; then
 			# Not silent: with an abandoned guard nothing would ever
 			# drain the queue, and only a reboot clears it.
-			[ -d "$NET_LOCK.guard" ] && [ ! -d "$NET_LOCK" ] &&
+			if [ -d "$NET_LOCK.guard" ] && [ ! -d "$NET_LOCK" ]; then
 				net_note "M3-lab: network apply blocked by an abandoned lock guard ($NET_LOCK.guard); reboot to clear it"
+				return 1
+			fi
 			return 0
 		fi
 	fi
 	net_drain
-	return 0
 }
 
 # Drain the queued requests and give the lock back.  The caller holds it.
@@ -1233,8 +1262,16 @@ net_drain() {
 					reqs="$reqs $l"
 				done < "$q"
 			done
-			net_dispatch $reqs || { net_unlock; return 1; }
-			rm -f "$@" || { net_unlock; return 1; }
+			net_dispatch $reqs || {
+				net_note "M3-lab: network apply failed while draining queued settings"
+				net_unlock
+				return 1
+			}
+			rm -f "$@" || {
+				net_note "M3-lab: could not retire drained network settings"
+				net_unlock
+				return 1
+			}
 		done
 		net_unlock
 		net_done
@@ -1273,9 +1310,9 @@ case "${1:-start}" in
 		start
 		net_release ;;
 	stop)
-		rm -f /run/.sta-wait
 		net_acquire || exit 1
 		trap net_unlock EXIT
+		rm -f /run/.sta-wait
 		stop_udhcpd
 		stop_wpa
 		sig_if_running udhcpc TERM
@@ -1293,5 +1330,3 @@ case "${1:-start}" in
 		;;
 	*) echo "Usage: $0 {start|stop|restart|reload|apply KEY...}" >&2; exit 1 ;;
 esac
-
-exit 0

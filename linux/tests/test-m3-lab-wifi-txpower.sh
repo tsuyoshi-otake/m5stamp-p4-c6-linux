@@ -45,7 +45,7 @@ pass() { echo "ok: $1"; }
 fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
 # setup CONFIG BOARD OPERSTATE IFINDEX: a fresh state
 setup() {
-	rm -rf "$tmp/log" "$TXPW_RUN" "$TXPW_DONE" "$TXPW_BOARD" "$TXPW_NET" "$CFG"
+	rm -rf "$tmp/log" "$TXPW_RUN" "$TXPW_RUN.pre" "$TXPW_RUN.auto" "$TXPW_DONE" "$TXPW_BOARD" "$TXPW_NET" "$CFG"
 	[ -n "$1" ] && printf '%s\n' "$1" > "$CFG"
 	[ -n "$2" ] && echo "$2" > "$TXPW_BOARD"
 	mkdir -p "$TXPW_NET"
@@ -164,6 +164,25 @@ IW_FAIL=1
 o=$(txpower_apply pre "$CFG")
 [ "$o" = "M3-lab: could not set the Wi-Fi TX power limit before the scan (11 dBm)" ] &&
 	pass "pre: a failure is said on start()'s output" || fail "pre fail: '$o'"
+
+# A startup limit can be set before any verified link record exists.
+setup "wifi_txpower=13" 11 dormant 21
+txpower_apply pre "$CFG"
+echo wifi_txpower=auto > "$CFG"
+txpower_apply live "$CFG"
+! log_has "set txpower auto" && [ -f "$TXPW_RUN.auto" ] &&
+	pass "defer pre-scan undo during handshake" || fail "pre undo too early or lost"
+echo up > "$TXPW_NET/operstate"
+IW_FAIL=1
+txpower_apply live "$CFG"
+[ -f "$TXPW_RUN.auto" ] && [ -f "$TXPW_RUN.pre" ] &&
+	pass "keep failed auto request" || fail "dropped failed auto request"
+IW_FAIL=0
+txpower_apply live "$CFG"
+txpower_apply live "$CFG"
+[ "$(grep -c 'set txpower auto' "$tmp/log")" = 2 ] &&
+	[ ! -e "$TXPW_RUN.auto" ] && [ ! -e "$TXPW_RUN.pre" ] &&
+	pass "undo once after retry" || fail "auto retry or cleanup"
 
 # Same parser as conf_get, including first match and a missing final LF.
 setup "hostname=x" 11 up 21
