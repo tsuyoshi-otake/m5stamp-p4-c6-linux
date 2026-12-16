@@ -66,6 +66,8 @@ busy=no
 rm "$d/boot/config.txt"
 mkdir "$d/boot/config.txt"
 check_ntp ''
+if apply_country live; then exit 1; fi
+grep -qx 'requested=unreadable' "$COUNTRY_RESULT"
 rmdir "$d/boot/config.txt"
 check_ntp '-n -q -p tmp.test'
 rm "$d/tmp/config.txt"
@@ -73,6 +75,10 @@ check_ntp '-n -q -p other.test'
 
 active=00 accept=yes change=yes
 echo up > "$d/sys/class/net/wlan0/operstate"
+echo country=JPN > "$d/boot/config.txt"
+if apply_country live; then exit 1; fi
+grep -qx 'requested=invalid' "$COUNTRY_RESULT"
+test "$active" = 00
 echo country=jp > "$d/boot/config.txt"
 echo country=US > "$d/tmp/wpa_supplicant.conf"
 CONF=$d/generated
@@ -83,6 +89,13 @@ test "$(wc -l < "$d/caps")" -eq 1
 : > "$d/boot/config.txt"
 apply_country live
 grep -qx 'applied=00' "$COUNTRY_RESULT"
+CONF=$d/missing
+apply_country
+grep -qx 'applied=00' "$COUNTRY_RESULT"
+mkdir "$d/not-a-file"
+CONF=$d/not-a-file
+if apply_country; then exit 1; fi
+grep -qx 'requested=unreadable' "$COUNTRY_RESULT"
 CONF=$d/tmp/wpa_supplicant.conf
 change=no
 if apply_country live; then exit 1; fi

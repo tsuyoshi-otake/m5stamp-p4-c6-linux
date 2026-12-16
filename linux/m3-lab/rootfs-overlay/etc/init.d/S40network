@@ -300,13 +300,17 @@ country_readback() {
 apply_country() {
 	select_cfg
 	cc="" cw="" cf=/etc/board/wpa_supplicant.conf
-	if [ -e "$CFG" ] && [ ! -r "$CFG" ]; then
+	if [ -e "$CFG" ] && { [ ! -f "$CFG" ] || [ ! -r "$CFG" ]; }; then
 		net_note "M3-lab: CONFIG ERROR: cannot read $CFG; country not changed"
 		country_record failed unreadable unknown
 		return 1
 	fi
 	if [ -r "$CFG" ]; then
-		cc=$(conf_get country "$CFG" "${NOSPACE}y/abcdefghijklmnopqrstuvwxyz/ABCDEFGHIJKLMNOPQRSTUVWXYZ/;")
+		cc=$(conf_get country "$CFG" "${NOSPACE}y/abcdefghijklmnopqrstuvwxyz/ABCDEFGHIJKLMNOPQRSTUVWXYZ/;") || {
+			net_note "M3-lab: CONFIG ERROR: cannot parse $CFG; country not changed"
+			country_record failed unreadable unknown
+			return 1
+		}
 		case "$cc" in
 			'') ;;
 			[A-Z][A-Z]) ;;
@@ -329,12 +333,18 @@ apply_country() {
 				cf=/tmp/wpa_supplicant.conf
 			fi
 		fi
-		if [ -e "$cf" ] && [ ! -r "$cf" ]; then
+		if [ -e "$cf" ] && { [ ! -f "$cf" ] || [ ! -r "$cf" ]; }; then
 			net_note "M3-lab: CONFIG ERROR: cannot read $cf; country not changed"
 			country_record failed unreadable unknown
 			return 1
 		fi
-		[ -r "$cf" ] && cw=$(conf_get country "$cf" "${NOSPACE}y/abcdefghijklmnopqrstuvwxyz/ABCDEFGHIJKLMNOPQRSTUVWXYZ/;")
+		if [ -r "$cf" ]; then
+			cw=$(conf_get country "$cf" "${NOSPACE}y/abcdefghijklmnopqrstuvwxyz/ABCDEFGHIJKLMNOPQRSTUVWXYZ/;") || {
+				net_note "M3-lab: CONFIG ERROR: cannot parse $cf; country not changed"
+				country_record failed unreadable unknown
+				return 1
+			}
+		fi
 		case "$cw" in
 			'') cc=00 ;;
 			[A-Z][A-Z]) cc=$cw ;;
@@ -614,7 +624,7 @@ select_conf() {
 # overrides the pool; ntp_server=none disables it.
 sync_time() {
 	select_cfg
-	if [ -e "$CFG" ] && [ ! -r "$CFG" ]; then
+	if [ -e "$CFG" ] && { [ ! -f "$CFG" ] || [ ! -r "$CFG" ]; }; then
 		net_note "M3-lab: CONFIG ERROR: cannot read $CFG; NTP sync skipped"
 		return 0
 	fi
