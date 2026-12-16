@@ -43,7 +43,7 @@ code += between(driver, "static struct sleep_request pending;", "static void sle
 code += functions(driver, "wake_gpio_mask parse_mc parse_gpios lp_sleep_ready control_store "
                   "program_write memory_write deep_sleep_store sleep_timeout_work sleep_reboot_notify")
 code += between(shim, "static int32_t temp_base_mc;", "static uint32_t crc32_ieee")
-code += functions(shim, "div_floor div_ceil sleep_prepare_cleanup temp_prepare check_request")
+code += functions(shim, "div_floor div_ceil sleep_prepare_cleanup temp_prepare lp_request_valid lp_user_start check_request")
 code += monitor[monitor.index("volatile uint32_t low_raw;"):].replace("int main(void)", "int tick(void)")
 test = (linux / "tests/deep-sleep-host.c").read_text()
 code = test.replace("/* INSERT IMPLEMENTATION */", code)

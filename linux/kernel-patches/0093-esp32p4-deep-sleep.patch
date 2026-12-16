@@ -534,7 +534,7 @@ request boot-commit staged from user space).
 +	if (!lp_sys || !lp_ram || lp_bytes <= LP_VECTOR_BYTES + LP_SHARED_BYTES)
 +		return false;
 +	mode = lp_mode(NULL, &bytes);
-+	if (!bytes || bytes > lp_bytes - LP_SHARED_BYTES)
++	if (!bytes || bytes > lp_bytes) /* IDF binaries include the shared area. */
 +		return false;
 +	if ((flags == SLEEP_FLAG_LP_KEEP && mode != LP_MODE_ALWAYS) ||
 +	    (flags == SLEEP_FLAG_LP_RUN && mode != LP_MODE_SLEEP))

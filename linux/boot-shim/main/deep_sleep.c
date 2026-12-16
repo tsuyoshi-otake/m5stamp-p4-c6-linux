@@ -315,6 +315,8 @@ static bool lp_start(const struct sleep_request *req)
  * lp_core=sleep (#59): start the program Linux loaded, as ulp_lp_core_run()
  * would after ulp_lp_core_load_binary().  Linux left the period in the shared
  * block; HP_CPU runs it once now, and it schedules its own next runs.
+ * IDF links the shared settings into the end of the flat LP binary, so
+ * an image occupying exactly CONFIG_ULP_COPROC_RESERVE_MEM is valid.
  */
 static bool lp_user_start(void)
 {
@@ -329,7 +331,7 @@ static bool lp_user_start(void)
 
 	if (info >> 24 != LP_PROGRAM_MAGIC ||
 	    ((info >> 22) & 3u) != LP_PROGRAM_MODE_SLEEP ||
-	    !bytes || bytes > CONFIG_ULP_COPROC_RESERVE_MEM - sizeof(ulp_lp_core_memory_shared_cfg_t))
+	    !bytes || bytes > CONFIG_ULP_COPROC_RESERVE_MEM)
 		return false;
 	if (ulp_lp_core_run(&cfg) != ESP_OK)
 		return false;
@@ -347,7 +349,7 @@ static bool lp_request_valid(const struct sleep_request *req)
 	if (!(req->flags & (SLEEP_FLAG_LP_KEEP | SLEEP_FLAG_LP_RUN)))
 		return true;
 	if (info >> 24 != LP_PROGRAM_MAGIC || !bytes ||
-	    bytes > CONFIG_ULP_COPROC_RESERVE_MEM - sizeof(ulp_lp_core_memory_shared_cfg_t))
+	    bytes > CONFIG_ULP_COPROC_RESERVE_MEM)
 		return false;
 	if (req->flags & SLEEP_FLAG_LP_KEEP) {
 		/* The registration survives a reset, even if the program stopped.

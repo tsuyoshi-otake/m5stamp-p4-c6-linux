@@ -63,7 +63,21 @@ static struct { struct { u32 out; } ctrl; } LP_TSENS;
 #define lp_start(m, p, f) (-EINVAL)
 #define lp_stop() (running = false)
 #define writel(v, reg) (mode = 0)
-#define lp_request_valid(req) true
+/* The IDF linker places .shared_mem at the end of a full reserve image. */
+#define CONFIG_ULP_COPROC_RESERVE_MEM 16384u
+#define REG_READ(r) registration
+#define LP_CORE_LL_WAKEUP_SOURCE_HP_CPU 1u
+#define LP_CORE_LL_WAKEUP_SOURCE_LP_TIMER 2u
+#define ULP_LP_CORE_WAKEUP_SOURCE_HP_CPU 1u
+#define ULP_LP_CORE_WAKEUP_SOURCE_LP_TIMER 2u
+#define lp_core_ll_get_wakeup_source() (running ? 2u : 0u)
+#define ulp_lp_core_memory_shared_cfg_get() (&shared_cfg)
+#define ulp_lp_core_run(cfg) (run_error)
+static u32 registration, image_size = sizeof(ram);
+static int run_error;
+static struct { struct { unsigned ck_en_lp_core; } clk_en; } LPPERI;
+static struct { uint64_t sleep_duration_us; } shared_cfg;
+typedef struct { u32 wakeup_source; uint64_t lp_timer_sleep_duration_us; } ulp_lp_core_cfg_t;
 #ifdef BOARD_TAB5
 #define of_machine_is_compatible(name) (!strcmp(name, "m5stack,tab5"))
 #else
@@ -72,7 +86,7 @@ static struct { struct { u32 out; } ctrl; } LP_TSENS;
 static u32 lp_mode(u32 *crc, u32 *bytes)
 {
 	if (bytes)
-		*bytes = 512;
+		*bytes = image_size;
 	return mode;
 }
 
@@ -241,14 +255,32 @@ static void pending_tests(void)
 	assert(!committed && pending_state == SLEEP_IDLE);
 	reset();
 	mode = LP_MODE_ALWAYS;
+	registration = (LP_PROGRAM_MAGIC << 24) | (mode << 22) | image_size;
 	assert(request("timer_ms=0 pull=1") == -EINVAL);
 	running = true;
 	assert(request("timer_ms=0 pull=1") > 0);
+	assert(!lp_request_valid(&pending));
+	LPPERI.clk_en.ck_en_lp_core = 1;
+	assert(lp_request_valid(&pending));
 	assert(control_store(NULL, NULL, "stop", 4) == -EBUSY && running);
 	reset();
 	mode = LP_MODE_SLEEP;
 	assert(request("timer_ms=0 pull=1") > 0);
 	assert(pending.flags & SLEEP_FLAG_LP_RUN);
+	assert(!lp_request_valid(&pending)); /* stale always registration */
+	registration = (LP_PROGRAM_MAGIC << 24) | (mode << 22) | image_size;
+	assert(lp_request_valid(&pending));
+	run_error = 1;
+	assert(!lp_user_start());
+	run_error = 0;
+	assert(lp_user_start());
+	registration++;
+	assert(!lp_request_valid(&pending) && !lp_user_start());
+	image_size++;
+	assert(!lp_sleep_ready(SLEEP_FLAG_LP_RUN));
+	image_size = 0;
+	assert(!lp_sleep_ready(SLEEP_FLAG_LP_RUN));
+	reset();
 	free(lp_stage);
 }
 
