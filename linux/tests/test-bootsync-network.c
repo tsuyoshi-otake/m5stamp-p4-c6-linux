@@ -165,7 +165,7 @@ static void traffic_test(void)
 		fail("restore logs");
 	close(saved);
 	expect_log_count(path, "C6 traffic watch", 2);
-	if (request_count != 6)
+	if (request_count != 7)
 		fail("traffic watch requested a network action");
 }
 
@@ -206,6 +206,15 @@ int main(void)
 	ticks(110); /* Nine hold samples, then two healthy AP samples. */
 	expect_request(3, "restart", "");
 
+	/* A DHCP-only AP failure is checked after two healthy C6 samples. It does
+	 * not restart the AP/C6 and a later status change clears the pending bit. */
+	(void)snprintf(path, sizeof(path), "%s/run/status.txt", ROOT);
+	write_text(path, "status=AP_DHCP_FAILED\nwifi_mode=ap\n");
+	ticks(110);
+	expect_request(4, "apply", "ap_dhcp_status");
+	write_text(path, "status=CONNECTED\n");
+	ticks(10);
+
 	(void)snprintf(path, sizeof(path), "%s/run/status.txt", ROOT);
 	write_text(path, "status=CONNECTED\n");
 	(void)snprintf(path, sizeof(path), "%s/run/wifi-txpower", ROOT);
@@ -216,15 +225,15 @@ int main(void)
 	write_text(path, "5\n");
 	(void)snprintf(path, sizeof(path), "%s/run/wifi-txpower.done", ROOT);
 	write_text(path, "- 11\n");
-	ticks(100); /* Nine AP hold samples, then a healthy TX-power sample. */
-	expect_request(4, "apply", "wifi_txpower");
+	ticks(10); /* One healthy TX-power sample. */
+	expect_request(5, "apply", "wifi_txpower");
 
 	(void)snprintf(path, sizeof(path), "%s/run/wifi-txpower.done", ROOT);
 	write_text(path, "5 11\n");
 	(void)snprintf(path, sizeof(path), "%s/run/.sta-wait", ROOT);
 	write_text(path, "\n");
 	ticks(10);
-	expect_request(5, "apply", "wifi_link");
+	expect_request(6, "apply", "wifi_link");
 
 	(void)snprintf(path, sizeof(path), "%s/sys/class/net/wlan0/operstate", ROOT);
 	write_text(path, "down\n");

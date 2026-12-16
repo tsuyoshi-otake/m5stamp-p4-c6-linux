@@ -47,6 +47,9 @@ static unsigned int c6_hold;
 static unsigned int c6_tries;
 static unsigned int ap_miss;
 static unsigned int ap_tries;
+static unsigned int ap_dhcp_miss;
+static unsigned int ap_dhcp_wait;
+static bool ap_dhcp_pending;
 static unsigned int txpw_asks;
 static unsigned int txpw_wait;
 static unsigned int sta_wait;
@@ -62,6 +65,7 @@ static char txpw_key[TXPW_KEY_MAX];
 static char request_line[WATCH_LINE_MAX];
 static char c6_line[WATCH_LINE_MAX];
 static char status_line[WATCH_LINE_MAX];
+static char ap_status[WATCH_LINE_MAX];
 static char txpw_run[WATCH_LINE_MAX];
 static char txpw_done[WATCH_LINE_MAX];
 static char txpw_applied[WATCH_LINE_MAX];
@@ -361,25 +365,26 @@ static void txpw_tick(void)
 static void ap_watch(void)
 {
 	FILE *file;
-	const char *status = "";
+	ap_status[0] = '\0';
 	if (is_file(C6_STATUS_PATH)) {
 		file = fopen(C6_STATUS_PATH, "r");
 		if (file) {
 			while (fgets(status_line, sizeof(status_line), file)) {
 				trim(status_line);
 				if (has_prefix(status_line, "status=")) {
-					status = status_line + strlen("status=");
+					(void)snprintf(ap_status, sizeof(ap_status), "%s",
+						       status_line + strlen("status="));
 					break;
 				}
 			}
 			fclose(file);
 		}
 	}
-	if (strcmp(status, "AP_FAILED") != 0) {
+	if (strcmp(ap_status, "AP_FAILED") != 0) {
 		if (ap_tries > 0) {
 			(void)snprintf(log_buffer, sizeof(log_buffer),
 				       "SoftAP watch: network status is %s now",
-				       *status ? status : "unknown");
+				       *ap_status ? ap_status : "unknown");
 			log_line(log_buffer);
 		}
 		ap_miss = 0;
@@ -399,6 +404,37 @@ static void ap_watch(void)
 	}
 	log_line("SoftAP did not start (status=AP_FAILED); asking S40network to restart the network");
 	(void)network_request("restart", "");
+}
+
+/* A SoftAP can finish beaconing before udhcpd has reclaimed UDP/67 after a
+ * C6 recovery.  Do not restart anything for that: after two existing healthy
+ * C6 samples ask S40network to check the same AP under its apply lock. */
+static void ap_dhcp_watch(void)
+{
+	if (strcmp(ap_status, "AP_DHCP_FAILED") != 0) {
+		ap_dhcp_miss = 0;
+		ap_dhcp_wait = 0;
+		ap_dhcp_pending = false;
+		return;
+	}
+	if (ap_dhcp_pending) {
+		/* A request is async. Once its lock has come and gone, allow a
+		 * later two-sample retry if DHCP remains unavailable. */
+		if (ap_dhcp_wait > 0) {
+			ap_dhcp_wait--;
+			return;
+		}
+		if (is_dir(C6_NET_LOCK_PATH))
+			return;
+		ap_dhcp_pending = false;
+	}
+	if (++ap_dhcp_miss < 2)
+		return;
+	ap_dhcp_miss = 0;
+	ap_dhcp_pending = true;
+	ap_dhcp_wait = 1;
+	log_line("SoftAP DHCP is still unavailable; asking S40network to verify it");
+	(void)network_request("apply", "ap_dhcp_status");
 }
 
 static void txpw_watch(void)
@@ -497,6 +533,7 @@ static void c6_watch(void)
 		c6_tries = 0;
 		traffic_watch();
 		ap_watch();
+		ap_dhcp_watch();
 		txpw_watch();
 		sta_watch();
 		return;

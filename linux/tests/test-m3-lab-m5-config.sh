@@ -477,12 +477,12 @@ ok "group-B accepts: m5/ab hostnames"
 # enabled (the key is feature-gated to boards that have it).
 mkdir -p "$tmp/sysboard/lp_core"
 start_saver
-for v in 0 500ms 1s 1m 30m 1h; do
+for v in 0 000ms 500ms 08s 010s 010m 1s 1m 30m 1h; do
 	out=$(M5CFG_SYS_BOARD="$tmp/sysboard" sh "$tool" set lp_period "$v" 2>&1)
 	rc=$?
 	[ "$rc" -eq 0 ] || { bad "lp_period $v rc=$rc ($out)"; break; }
 done
-for v in s ms 12345678901s 2h 90m 3601s; do
+for v in s ms 12345678901s 2h 90m 3601s 3600001ms 1.5s; do
 	out=$(M5CFG_SYS_BOARD="$tmp/sysboard" sh "$tool" set lp_period "$v" 2>&1)
 	rc=$?
 	[ "$rc" -eq 1 ] || { bad "lp_period $v rc=$rc ($out)"; break; }

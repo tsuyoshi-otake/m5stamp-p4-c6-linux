@@ -61,6 +61,8 @@
 #define SLEEP_SKIP_BAD_REQUEST  3u
 #define SLEEP_SKIP_BOOT_UPDATE  4u /* a /boot update was pending */
 #define SLEEP_SKIP_TEMP_ACTIVE  5u /* the temperature was already past a threshold */
+#define SLEEP_SKIP_TEMP_RANGE   6u /* a requested inactive threshold cannot be encoded */
+#define SLEEP_SKIP_LP_UNAVAILABLE 7u /* the requested LP program cannot run */
 
 /*
  * The user LP core program that Linux loaded (#59), recorded in LP_SYS

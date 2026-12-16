@@ -251,25 +251,140 @@ apply_channel() {
 	echo "M3-lab: SoftAP channel $ch ($freq MHz)"
 }
 
-# country=XX in config.txt sets the regulatory domain (#32).  Without it the
-# board stays on the world domain, which is the safe default.
-apply_country() {
-	[ -f "$CFG" ] || return 0
-	cc=$(conf_get country "$CFG" "${NOSPACE}y/abcdefghijklmnopqrstuvwxyz/ABCDEFGHIJKLMNOPQRSTUVWXYZ/;")
-	[ -n "$cc" ] || return 0
-	case "$cc" in
-		[A-Z][A-Z]) ;;
-		*) echo "M3-lab: CONFIG ERROR: country=$cc is not a two-letter code; ignored"; return 0 ;;
-	esac
-	# Built-in cfg80211 asks for regulatory.db before the rootfs is mounted
-	# and keeps that failure, so "iw reg set" silently stays on 00 until the
-	# database is reloaded (#12).
-	iw reg reload 2>/dev/null || true
-	if iw reg set "$cc" 2>/dev/null; then
-		echo "M3-lab: regulatory domain $cc"
-	else
-		echo "M3-lab: could not set regulatory domain $cc"
+# Resolve config.txt without changing WPA state. Both an initial boot and a
+# delayed lease must use /boot, then /tmp, then the board default.
+select_cfg() {
+	CFG=/etc/board/config.txt
+	if [ -e /boot/config.txt ]; then
+		CFG=/boot/config.txt
+	elif [ -e /tmp/config.txt ]; then
+		CFG=/tmp/config.txt
 	fi
+}
+
+COUNTRY_RESULT=${COUNTRY_RESULT:-/run/.netapply.country}
+country_record() {
+	cr_state=$1 cr_want=$2 cr_got=$3 cr_n=0
+	[ -f "$NET_DONE" ] && read -r cr_n < "$NET_DONE" 2>/dev/null
+	case "$cr_n" in ''|*[!0-9]*) cr_n=0 ;; esac
+	{
+		echo "generation=$((cr_n + 1))"
+		echo "state=$cr_state"
+		echo "requested=$cr_want"
+		echo "applied=$cr_got"
+	} > "$COUNTRY_RESULT.tmp.$$" 2>/dev/null &&
+		mv -f "$COUNTRY_RESULT.tmp.$$" "$COUNTRY_RESULT" 2>/dev/null || true
+	net_note "M3-lab: Wi-Fi country requested=${cr_want:-none} applied=${cr_got:-unknown} result=$cr_state"
+}
+
+# Avoid an iw|sed pipeline on the NOMMU image. iw's global record is the
+# first country line; both a two-letter domain and the world domain (00) are
+# valid read-backs.
+country_readback() {
+	ca="" cr_file=/run/.country-reg.$$
+	if iw reg get > "$cr_file" 2>/dev/null; then
+		while IFS= read -r cr_line; do
+			case "$cr_line" in
+				country\ [A-Z][A-Z]:*|country\ 00:*)
+					ca=${cr_line#country }
+					ca=${ca%%:*}
+					break ;;
+			esac
+		done < "$cr_file"
+	fi
+	rm -f "$cr_file"
+}
+
+# country= in config.txt wins. An empty/deleted key falls back to the global
+# country= of the actual selected WPA input, never an unrelated WPA file.
+apply_country() {
+	select_cfg
+	cc="" cw="" cf=/etc/board/wpa_supplicant.conf
+	if [ -e "$CFG" ] && [ ! -r "$CFG" ]; then
+		net_note "M3-lab: CONFIG ERROR: cannot read $CFG; country not changed"
+		country_record failed unreadable unknown
+		return 1
+	fi
+	if [ -r "$CFG" ]; then
+		cc=$(conf_get country "$CFG" "${NOSPACE}y/abcdefghijklmnopqrstuvwxyz/ABCDEFGHIJKLMNOPQRSTUVWXYZ/;")
+		case "$cc" in
+			'') ;;
+			[A-Z][A-Z]) ;;
+			*) net_note "M3-lab: CONFIG ERROR: country=$cc is not a two-letter code; not changed"
+				country_record failed invalid unknown; return 1 ;;
+		esac
+	fi
+	if [ -z "$cc" ]; then
+		# A generated network does not inherit a different file's country.
+		# start() has selected CONF. Live applies consult the running WPA.
+		cf=${CONF:-}
+		if [ -z "$cf" ] && [ -r /run/.es-wpa-conf ]; then
+			read -r cf < /run/.es-wpa-conf || cf=""
+		fi
+		if [ -z "$cf" ]; then
+			cf=/etc/board/wpa_supplicant.conf
+			if [ -f /boot/wpa_supplicant.conf ]; then
+				cf=/boot/wpa_supplicant.conf
+			elif [ -f /tmp/wpa_supplicant.conf ]; then
+				cf=/tmp/wpa_supplicant.conf
+			fi
+		fi
+		if [ -e "$cf" ] && [ ! -r "$cf" ]; then
+			net_note "M3-lab: CONFIG ERROR: cannot read $cf; country not changed"
+			country_record failed unreadable unknown
+			return 1
+		fi
+		[ -r "$cf" ] && cw=$(conf_get country "$cf" "${NOSPACE}y/abcdefghijklmnopqrstuvwxyz/ABCDEFGHIJKLMNOPQRSTUVWXYZ/;")
+		case "$cw" in
+			'') cc=00 ;;
+			[A-Z][A-Z]) cc=$cw ;;
+			*) net_note "M3-lab: CONFIG ERROR: invalid WPA country; not changed"
+				country_record failed invalid unknown; return 1 ;;
+		esac
+	fi
+	# Do not set the already-active world domain just because config omitted
+	# country=. cfg80211 may retain its early regulatory.db failure; success
+	# means a bounded driver read-back agrees, not command acceptance.
+	country_readback
+	if [ "$ca" = "$cc" ]; then
+		country_record applied "$cc" "$ca"
+		if [ "${1:-}" = live ]; then
+			rm -f "$TXPW_DONE" "$TXPW_RUN.pre"
+			txpower_apply live "$CFG"
+		fi
+		return 0
+	fi
+	iw reg reload 2>/dev/null || true
+	if ! iw reg set "$cc" 2>/dev/null; then
+		country_record failed "$cc" unknown
+		return 1
+	fi
+	ca="" ci=0
+	while [ "$ci" -lt 3 ]; do
+		country_readback
+		[ "$ca" = "$cc" ] && break
+		ci=$((ci + 1))
+		[ "$ci" -lt 3 ] && net_tick 1
+	done
+	if [ "$ca" != "$cc" ]; then
+		co=""
+		read -r co < /sys/class/net/wlan0/operstate 2>/dev/null || true
+		if [ "$co" = up ]; then
+			country_record restart-required "$cc" "${ca:-unknown}"
+		else
+			country_record failed "$cc" "${ca:-unknown}"
+		fi
+		return 1
+	fi
+	echo "M3-lab: regulatory domain $cc (driver verified)"
+	country_record applied "$cc" "$ca"
+	# start() already applies the cap before scanning and after association.
+	# A live country transition can reset it even on the same ifindex.
+	if [ "${1:-}" = live ]; then
+		rm -f "$TXPW_DONE" "$TXPW_RUN.pre"
+		txpower_apply live "$CFG"
+	fi
+	return 0
 }
 
 # wifi_txpower= in config.txt caps the C6's Wi-Fi transmit power: 8-20 (dBm)
@@ -490,12 +605,7 @@ select_conf() {
 		CONF=/tmp/wpa_supplicant.conf
 	fi
 
-	CFG=/etc/board/config.txt
-	if [ -f /boot/config.txt ]; then
-		CFG=/boot/config.txt
-	elif [ -f /tmp/config.txt ]; then
-		CFG=/tmp/config.txt
-	fi
+	select_cfg
 	config_wifi || true
 }
 
@@ -503,9 +613,21 @@ select_conf() {
 # after the first sync so no daemon stays resident.  ntp_server= in config.txt
 # overrides the pool; ntp_server=none disables it.
 sync_time() {
+	select_cfg
+	if [ -e "$CFG" ] && [ ! -r "$CFG" ]; then
+		net_note "M3-lab: CONFIG ERROR: cannot read $CFG; NTP sync skipped"
+		return 0
+	fi
 	command -v ntpd >/dev/null 2>&1 || return 0
-	srv=$(conf_get ntp_server "$CFG" "$NOSPACE")
+	srv=""
+	if [ -e "$CFG" ]; then
+		srv=$(conf_get ntp_server "$CFG" "$NOSPACE") || {
+			net_note "M3-lab: CONFIG ERROR: cannot parse $CFG; NTP sync skipped"
+			return 0
+		}
+	fi
 	[ "$srv" = "none" ] && return 0
+	proc_running ntpd && return 0
 	# Backgrounded as one process: "( ntpd ... && echo $(date) ) &" kept a
 	# ~480 KB subshell resident for the sync's whole duration (#40).  The
 	# "clock set" note is gone; ntpd's own stderr is suppressed as before.
@@ -518,6 +640,40 @@ UDHCPD_SUP=/run/.es-udhcpd-sup
 stop_udhcpd() {
 	stop_sup "$UDHCPD_SUP"
 	sig_if_running udhcpd TERM
+}
+
+# Called only by the C6 watcher after it observed AP_DHCP_FAILED twice. The
+# apply lock is held by net_dispatch, so recheck the same AP before changing
+# its display state. No restart belongs in this status-only path.
+ap_dhcp_status() {
+	ap_state="" ap_mode="" ap_ip="" ap_mask="" ap_gw="" ap_ssid=""
+	[ -r /run/status.txt ] || return 0
+	while IFS= read -r ap_line; do
+		case "$ap_line" in
+			status=*) ap_state=${ap_line#status=} ;;
+			wifi_mode=*) ap_mode=${ap_line#wifi_mode=} ;;
+			ip_address=*) ap_ip=${ap_line#ip_address=} ;;
+			netmask=*) ap_mask=${ap_line#netmask=} ;;
+			gateway=*) ap_gw=${ap_line#gateway=} ;;
+			ssid=*) ap_ssid=${ap_line#ssid=} ;;
+		esac
+	done < /run/status.txt
+	[ "$ap_state:$ap_mode" = "AP_DHCP_FAILED:ap" ] || {
+		net_note "M3-lab: SoftAP DHCP check discarded (status=${ap_state:-unknown} mode=${ap_mode:-unknown})"
+		return 0
+	}
+	if dhcp_server_ready; then
+		# The AP may have changed while the request waited behind another apply.
+		ap_info=$(iw dev wlan0 info 2>/dev/null) || return 0
+		case "$ap_info" in *"type AP"*) ;; *) return 0 ;; esac
+		case "$ap_info" in *"ssid $ap_ssid
+"*|*"ssid $ap_ssid") ;; *) return 0 ;; esac
+		net_status AP_ACTIVE "${ap_ip:-192.168.4.1}" "${ap_mask:-255.255.255.0}" \
+			"${ap_gw:-192.168.4.1}" "${ap_ssid:-m5}" ap || return 0
+		net_note "M3-lab: SoftAP DHCP recovered; status=AP_ACTIVE"
+	else
+		net_note "M3-lab: SoftAP DHCP remains unavailable; status=AP_DHCP_FAILED"
+	fi
 }
 
 # #22: a driver built without CONFIG_AP_MODE refuses mode=2, and "SoftAP
@@ -1068,6 +1224,14 @@ net_acquire() {
 net_dispatch() {
 	full=0
 	hup=0
+	# Process country first and apply the cap once for this generation.
+	region_changed=0
+	for key in "$@"; do
+		if [ "$key" = country ]; then
+			apply_country live && region_changed=1
+			break
+		fi
+	done
 	for k in "$@"; do
 		case "$k" in
 			full|wifi_mode)
@@ -1133,13 +1297,12 @@ net_dispatch() {
 				# so the new name serves mDNS with no restart or HUP.
 				;;
 			country)
-				# apply_country reads $CFG, which only start() sets.
-				CFG=/tmp/config.txt
-				apply_country || true ;;
+				: ;;
 			ntp_server)
 				# Read on the next lease's sync_time; nothing to do now.
 				;;
 			wifi_txpower)
+				[ "$region_changed" = 0 ] || continue
 				# A saved change, or bootsyncd after a reconnection
 				# (#55): set the cap on the live link, no restart.
 				tf=/etc/board/config.txt
@@ -1164,6 +1327,8 @@ net_dispatch() {
 						ssh_restart
 					fi
 				fi ;;
+			ap_dhcp_status)
+				ap_dhcp_status ;;
 			channel)
 				# A different SoftAP frequency means rebuilding the AP;
 				# in station mode the key is unused.

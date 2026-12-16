@@ -374,6 +374,8 @@ c6_watch() {
 		C6_MISS=0
 		C6_TRIES=0
 		ap_watch
+		# ap_watch already read status.txt; ap_dhcp_watch reuses AP_STATUS.
+		ap_dhcp_watch
 		txpw_watch
 		sta_watch
 		return 0
@@ -406,17 +408,20 @@ c6_watch() {
 C6_STATUS=${C6_STATUS:-/run/status.txt}
 AP_MISS=0
 AP_TRIES=0
+AP_DHCP_MISS=0
+AP_DHCP_PENDING=0
+AP_DHCP_WAIT=0
 ap_watch() {
-	ap_st=""
+	AP_STATUS=""
 	if [ -f "$C6_STATUS" ]; then
 		while IFS= read -r ap_l; do
 			case "$ap_l" in
-				status=*) ap_st=${ap_l#status=}; break ;;
+				status=*) AP_STATUS=${ap_l#status=}; break ;;
 			esac
 		done < "$C6_STATUS"
 	fi
-	if [ "$ap_st" != AP_FAILED ]; then
-		[ "$AP_TRIES" -gt 0 ] && log "SoftAP watch: network status is ${ap_st:-unknown} now"
+	if [ "$AP_STATUS" != AP_FAILED ]; then
+		[ "$AP_TRIES" -gt 0 ] && log "SoftAP watch: network status is ${AP_STATUS:-unknown} now"
 		AP_MISS=0
 		AP_TRIES=0
 		return 0
@@ -434,6 +439,35 @@ ap_watch() {
 	fi
 	log "SoftAP did not start (status=AP_FAILED); asking S40network to restart the network"
 	( umask 022; exec "$C6_NET_CTL" restart ) >/dev/null 2>&1 &
+}
+
+# AP_DHCP_FAILED means the AP itself is up but its DHCP daemon was not ready.
+# Reuse the C6 watch interval: two healthy observations request exactly one
+# lock-serialised status check. It never restarts the AP, C6 or udhcpd.
+ap_dhcp_watch() {
+	if [ "$AP_STATUS" != AP_DHCP_FAILED ]; then
+		AP_DHCP_MISS=0
+		AP_DHCP_WAIT=0
+		AP_DHCP_PENDING=0
+		return 0
+	fi
+	if [ "$AP_DHCP_PENDING" -ne 0 ]; then
+		# The request is asynchronous. Once S40network's lock has come and
+		# gone, permit a later two-sample retry when DHCP is still absent.
+		if [ "$AP_DHCP_WAIT" -gt 0 ]; then
+			AP_DHCP_WAIT=$((AP_DHCP_WAIT - 1))
+			return 0
+		fi
+		[ -d "$C6_NET_LOCK" ] && return 0
+		AP_DHCP_PENDING=0
+	fi
+	AP_DHCP_MISS=$((AP_DHCP_MISS + 1))
+	[ "$AP_DHCP_MISS" -ge 2 ] || return 0
+	AP_DHCP_MISS=0
+	AP_DHCP_PENDING=1
+	AP_DHCP_WAIT=1
+	log "SoftAP DHCP is still unavailable; asking S40network to verify it"
+	( umask 022; exec "$C6_NET_CTL" apply ap_dhcp_status ) >/dev/null 2>&1 &
 }
 
 # Wi-Fi TX power watch (#55), run by c6_watch on a link that answers.

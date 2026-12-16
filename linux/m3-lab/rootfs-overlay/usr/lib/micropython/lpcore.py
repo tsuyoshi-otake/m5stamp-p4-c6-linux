@@ -35,17 +35,34 @@ def _offset(addr, n):
         _base = (int(s["ram_base"], 16), int(s["ram_bytes"]))
     base, size = _base
     off = addr - base if addr >= base else addr
-    if off < 0 or off + n > size:
+    if off < 0 or off > size or n > size - off:
         raise ValueError("address 0x%x is outside the LP RAM reserve" % addr)
     return off
 
 
 def read(addr, n=None):
-    off = _offset(addr, n or 4)
+    if n is None:
+        count = 4
+        integer = True
+    else:
+        if not isinstance(n, int):
+            raise TypeError("length must be an integer or None")
+        if n < 0:
+            raise ValueError("length must not be negative")
+        count = n
+        integer = False
+    off = _offset(addr, count)
+    # An explicit zero-byte read is useful when probing the end address.  It
+    # must not open the sysfs memory file: an LP program may be unavailable
+    # while the reserved range is still known.
+    if count == 0:
+        return b""
     with open(_DIR + "memory", "rb") as f:
         f.seek(off)
-        b = f.read(n or 4)
-    return b if n else int.from_bytes(b, "little")
+        b = f.read(count)
+    if len(b) != count:
+        raise OSError("short read from LP RAM")
+    return int.from_bytes(b, "little") if integer else b
 
 
 def write(addr, value):

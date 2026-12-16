@@ -13,14 +13,20 @@
 
 SYS=/sys/kernel/board
 BOOT_IMG=/tmp/boot.img
+# Never inherit a mask supplied by a caller's environment.  It must come
+# from this running kernel's deep_sleep attribute.
+WAKE_MASK=""
+WAKE_MASK_N=""
+WAKE_PINS=""
 
 usage() {
 	cat >&2 <<-EOF
 	Usage: deepsleep [-f] [--no-pull] [--gpio N=LEVEL]... [--temp-above C]
 	                 [--temp-below C] [--check-every TIME] [TIME]
 	  TIME          10 (seconds), 500ms, 30s, 15m or 2h; at most 49 days
-	  --gpio N=L    wake when LP GPIO N (0-15 but 9) reads L (0 or 1);
-	                may be given more than once
+	  --gpio N=L    wake when allowed LP GPIO N reads L (0 or 1); may be
+	                given more than once.  Allowed pins use the running
+	                kernel's wake_gpio_mask (shown on rejection).
 	  --no-pull     no internal pull on the wake pins (external resistors)
 	  --temp-above C, --temp-below C
 	                wake when the chip temperature (degC, e.g. 45 or -2.5)
@@ -33,6 +39,13 @@ usage() {
 	is needed: the program can wake the board.  It cannot be combined with
 	--temp-above/--temp-below, which use the LP core themselves.
 	EOF
+	if load_wake_mask; then
+		echo "  running kernel wake GPIOs: $WAKE_PINS (mask $WAKE_MASK)" >&2
+		[ "$WAKE_MASK" = 0x00ff ] &&
+			echo "  Tab5 note: GPIO0 and GPIO1 share the keyboard I2C bus." >&2
+	else
+		echo "  running kernel wake GPIOs: unavailable (deep_sleep sysfs is not readable)" >&2
+	fi
 	exit 2
 }
 
@@ -42,10 +55,13 @@ die() {
 }
 
 # TIME to ms in MS.  Up to 10 digits keeps the shell's 64-bit math exact.
+# Validate the digit string and unit before arithmetic, then discard leading
+# zeroes so ash cannot interpret a decimal value as octal.
 to_ms() {
 	n=${1%%[!0-9]*}
 	unit=${1#"$n"}
 	case "$n" in ''|???????????*) return 1 ;; esac
+	while [ "${n#0}" != "$n" ] && [ "${#n}" -gt 1 ]; do n=${n#0}; done
 	case "$unit" in
 		ms) MS=$n ;;
 		''|s) MS=$((n * 1000)) ;;
@@ -54,6 +70,26 @@ to_ms() {
 		*) return 1 ;;
 	esac
 	[ "$MS" -gt 0 ] && [ "$MS" -le 4294967295 ]
+}
+
+# Fetch the mask from the kernel that will receive the request.  Do not use a
+# board-name default: an image/kernel mismatch must not turn an invalid wake
+# pin into a reboot request.
+load_wake_mask() {
+	[ -n "${WAKE_MASK:-}" ] && return 0
+	_caps=""
+	[ -r "$SYS/deep_sleep" ] && read -r _caps < "$SYS/deep_sleep" || return 1
+	case "$_caps" in wake_gpio_mask=0x[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]\ *) ;; *) return 1 ;; esac
+	WAKE_MASK=${_caps#wake_gpio_mask=}
+	WAKE_MASK=${WAKE_MASK%% *}
+	WAKE_MASK_N=$((WAKE_MASK))
+	WAKE_PINS=""
+	_pin=0
+	while [ "$_pin" -lt 16 ]; do
+		[ $((WAKE_MASK_N & (1 << _pin))) -ne 0 ] && WAKE_PINS="${WAKE_PINS:+$WAKE_PINS,}$_pin"
+		_pin=$((_pin + 1))
+	done
+	return 0
 }
 
 # bootsync is saving the drive or will be soon: the host wrote since it last
@@ -97,7 +133,10 @@ add_gpio() {
 		[0-9]=[01]|1[0-5]=[01]) ;;
 		*) die "--gpio takes N=0 or N=1 with N in 0-15, not '$1'" ;;
 	esac
-	[ "${1%=*}" = 9 ] && die "GPIO9 is the C6 boot strap and cannot wake the chip"
+	load_wake_mask || die "could not read wake_gpio_mask from $SYS/deep_sleep"
+	_gpio=${1%=*}
+	[ $((WAKE_MASK_N & (1 << _gpio))) -ne 0 ] ||
+		die "GPIO$_gpio is not allowed to wake this board (wake_gpio_mask=$WAKE_MASK; allowed GPIOs: $WAKE_PINS)"
 	GPIOS="${GPIOS:+$GPIOS,}${1%=*}:${1#*=}"
 }
 
@@ -171,6 +210,8 @@ msg="Deep Sleep:"
 echo "$msg; rebooting now"
 sync
 if ! echo "$req" > "$SYS/deep_sleep" 2>/dev/null; then
-	# EBUSY: a /boot update waits for the shim, which would not sleep.
-	die "refused: a USB drive save is waiting for a reboot (reboot first), or a bad request (temperature out of -40..125, or below >= above)"
+	# No reboot has been requested on a rejected sysfs write.  EBUSY commonly
+	# means a boot-drive update is pending; EINVAL can still come from a newer
+	# kernel's stricter request checks.
+	die "refused: the kernel rejected the request; no reboot was requested (a USB drive save may be waiting for reboot, or check the wake GPIOs and temperature limits)"
 fi

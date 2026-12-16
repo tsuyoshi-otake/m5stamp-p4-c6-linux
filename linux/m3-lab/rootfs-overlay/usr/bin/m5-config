@@ -147,7 +147,9 @@ eff_file() { # -> EFF
 # "#key=..." comment never counts.
 line_key() {
 	_line=$1
-	case "$_line" in "$BOM"*) _line=${_line#"$BOM"} ;; esac
+	if [ "${2:-1}" = 1 ]; then
+		case "$_line" in "$BOM"*) _line=${_line#"$BOM"} ;; esac
+	fi
 	case "$_line" in *=*) ;; *) return 1 ;; esac
 	_k=${_line%%=*}
 	case "$_k" in ''|'#'*|*\ *#*|*'	'#*) return 1 ;; esac
@@ -168,7 +170,7 @@ line_key() {
 }
 
 is_key_line() {
-	line_key "$1" && [ "$_k" = "$2" ]
+	line_key "$1" "${3:-1}" && [ "$_k" = "$2" ]
 }
 
 # First "key=" value in the effective file (builtins only).  Sets
@@ -177,9 +179,11 @@ cfg_get() { # -> CFG_VAL
 	CFG_VAL=""
 	key_file "$1"; eff_file "$KF" || return 1
 	_found=1
+	_cfg_n=0
 	while IFS= read -r _l || [ -n "$_l" ]; do
+		_cfg_n=$((_cfg_n + 1))
 		_l=${_l%"$CR"}
-		if is_key_line "$_l" "$1"; then
+		if is_key_line "$_l" "$1" "$_cfg_n"; then
 			_v=${_l#*=}
 			_found=0
 			break
@@ -317,9 +321,11 @@ default_txpower() { # -> v
 # of each managed key, including empty values. Keep only presence for secrets.
 list_read() {
 	eff_file "$1" || return 0
+	_cfg_n=0
 	while IFS= read -r _l || [ -n "$_l" ]; do
+		_cfg_n=$((_cfg_n + 1))
 		_l=${_l%"$CR"}
-		line_key "$_l" && key_known "$_k" || continue
+		line_key "$_l" "$_cfg_n" && key_known "$_k" || continue
 		key_file "$_k"
 		[ "$KF" = "$1" ] || continue
 		case "$_items" in *"$NL$_k="*) continue ;; esac
@@ -410,6 +416,10 @@ _cleanup() {
 do_set() {
 	load_writer || return 1
 	_k=$1; _v=$2; _from_stdin=${3:-0}
+	# The writer waits for S40network only on the command-line path. Keep the
+	# changed key so it can report country application separately from a
+	# successful FAT/flash save.
+	APPLY_KEY=$_k
 	if ! key_known "$_k"; then
 		key_explained "$_k"
 		[ -n "$KX" ] && echo "m5-config: $KX" >&2 ||

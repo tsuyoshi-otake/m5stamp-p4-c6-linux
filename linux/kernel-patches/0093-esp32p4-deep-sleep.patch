@@ -47,7 +47,7 @@ request boot-commit staged from user space).
 +obj-$(CONFIG_ESP32P4_SLEEP)	+= esp32p4-sleep.o
 --- /dev/null
 +++ b/drivers/misc/esp32p4-sleep.c
-@@ -0,0 +1,990 @@
+@@ -0,0 +1,1112 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Deep Sleep through the boot shim (#56).
@@ -97,6 +97,7 @@ request boot-commit staged from user space).
 +#include <linux/dma-map-ops.h>
 +#include <linux/init.h>
 +#include <linux/io.h>
++#include <linux/jiffies.h>
 +#include <linux/kernel.h>
 +#include <linux/kobject.h>
 +#include <linux/math64.h>
@@ -107,6 +108,7 @@ request boot-commit staged from user space).
 +#include <linux/reboot.h>
 +#include <linux/sysfs.h>
 +#include <linux/timekeeping.h>
++#include <linux/workqueue.h>
 +
 +#define SLEEP_MAILBOX_PA	0x499bf000UL
 +#define BOOT_REQUEST_PA		SLEEP_MAILBOX_PA
@@ -132,6 +134,7 @@ request boot-commit staged from user space).
 +#define SLEEP_LP_PERIOD_MAX_MS	3600000u
 +#define SLEEP_LP_PERIOD_DEF_MS	10000u
 +#define SLEEP_TEMP_OFF		S32_MIN
++#define SLEEP_REBOOT_TIMEOUT	(60 * HZ)
 +/* The shim's sensor range is -10..80 degC; beyond these a threshold is a typo. */
 +#define SLEEP_TEMP_MIN_MC	(-40000)
 +#define SLEEP_TEMP_MAX_MC	125000
@@ -185,11 +188,8 @@ request boot-commit staged from user space).
 +#define LP_SHARED_BYTES		16	/* ulp_lp_core_memory_shared_cfg_t */
 +#define LP_PERIOD_MAX_MS	3600000u
 +
-+/*
-+ * Stamp-P4 + C6 AddOn: LP GPIO0-15 without GPIO9 (the C6 IO9 boot strap).
-+ * Same as BOARD_SLEEP_WAKE_GPIO_MASK in the shim, which checks it again.
-+ */
-+#define WAKE_GPIO_MASK		0xfdffu
++#define WAKE_GPIO_MASK_STAMP_P4	0xfdffu /* all except C6 IO9 strap */
++#define WAKE_GPIO_MASK_TAB5		0x00ffu /* GPIO8-15 are the C6 bus */
 +
 +struct boot_update_request {
 +	u32 magic;
@@ -259,7 +259,16 @@ request boot-commit staged from user space).
 +static u8 mem_data[SLEEP_MEM_BYTES];
 +static u32 mem_len;
 +static struct sleep_request pending;	/* the request written, until the reboot */
-+static bool pending_valid;
++enum sleep_pending_state {
++	SLEEP_IDLE,
++	SLEEP_REBOOT_WAIT,
++	SLEEP_REBOOT_RUNNING,
++};
++static enum sleep_pending_state pending_state;
++static u32 pending_timeout_seq;
++static unsigned long pending_deadline;
++static void sleep_timeout_work(struct work_struct *work);
++static DECLARE_DELAYED_WORK(sleep_timeout, sleep_timeout_work);
 +static void __iomem *lp_ram, *lp_sys, *lpperi, *pmu;	/* lp_sys NULL: no LP core */
 +static u32 lp_base, lp_bytes;
 +static u8 *lp_stage;			/* the image written to program */
@@ -277,8 +286,14 @@ request boot-commit staged from user space).
 +
 +static const char *const skip_names[] = {
 +	"none", "button", "gpio_active", "bad_request", "boot_update",
-+	"temp_active",
++	"temp_active", "temp_range", "lp_unavailable",
 +};
++
++static u32 wake_gpio_mask(void)
++{
++	return of_machine_is_compatible("m5stack,tab5") ?
++		WAKE_GPIO_MASK_TAB5 : WAKE_GPIO_MASK_STAMP_P4;
++}
 +
 +/*
 + * "timer", "gpio:3", "timer,gpio:3,gpio:5", "temp_high", "poweron", "reset",
@@ -383,7 +398,7 @@ request boot-commit staged from user space).
 +			       char *buf)
 +{
 +	return sysfs_emit(buf, "wake_gpio_mask=0x%04x max_timer_ms=%u temp=1 lp_period_ms=%u-%u\n",
-+			  WAKE_GPIO_MASK, U32_MAX, SLEEP_LP_PERIOD_MIN_MS,
++			  wake_gpio_mask(), U32_MAX, SLEEP_LP_PERIOD_MIN_MS,
 +			  SLEEP_LP_PERIOD_MAX_MS);
 +}
 +
@@ -440,7 +455,7 @@ request boot-commit staged from user space).
 +			return -EINVAL;
 +		*colon = '\0';
 +		if (kstrtouint(item, 10, &pin) || kstrtouint(colon + 1, 10, &level) ||
-+		    pin > 15 || level > 1 || !(WAKE_GPIO_MASK & BIT(pin)))
++		    pin > 15 || level > 1 || !(wake_gpio_mask() & BIT(pin)))
 +			return -EINVAL;
 +		*mask |= BIT(pin);
 +		if (level)
@@ -457,8 +472,9 @@ request boot-commit staged from user space).
 +	return r->magic == BOOT_REQUEST_MAGIC && r->commit_word == BOOT_REQUEST_COMMIT;
 +}
 +
-+/* Stamp the clock into the request and commit it to the mailbox. */
-+static void write_request(struct sleep_request *req, const struct timespec64 *now)
++/* Stamp the request; only SYS_RESTART is allowed to make it visible to the shim. */
++static void write_request(struct sleep_request *req, const struct timespec64 *now,
++			  bool commit)
 +{
 +	struct sleep_request *mb = (struct sleep_request *)SLEEP_REQUEST_PA;
 +
@@ -471,8 +487,17 @@ request boot-commit staged from user space).
 +	req->record_crc32 = ieee_crc32(req, offsetof(struct sleep_request, record_crc32));
 +	WRITE_ONCE(mb->commit_word, 0);
 +	memcpy(mb, req, offsetof(struct sleep_request, commit_word));
-+	WRITE_ONCE(mb->commit_word, SLEEP_REQUEST_COMMIT);
++	if (commit)
++		WRITE_ONCE(mb->commit_word, SLEEP_REQUEST_COMMIT);
 +	mailbox_writeback(SLEEP_REQUEST_PA, sizeof(*req));
++}
++
++static void invalidate_pending_request(void)
++{
++	struct sleep_request *mb = (struct sleep_request *)SLEEP_REQUEST_PA;
++
++	WRITE_ONCE(mb->commit_word, 0);
++	mailbox_writeback(SLEEP_REQUEST_PA, sizeof(*mb));
 +}
 +
 +/* The loaded program's LP_MODE_*, 0 when none; *crc and *bytes if given. */
@@ -496,6 +521,26 @@ request boot-commit staged from user space).
 +{
 +	return (readl(pmu + PMU_LP_CPU_PWR2) & (LP_WAKE_LP_TIMER | LP_WAKE_HP_CPU)) &&
 +	       (readl(lpperi + LPPERI_CLK_EN) & LPPERI_LP_CORE);
++}
++
++/* Reject a stale or incomplete LP registration before the reboot hand-off. */
++static bool lp_sleep_ready(u32 flags)
++{
++	u32 bytes = 0, mode;
++
++	flags &= SLEEP_FLAG_LP_KEEP | SLEEP_FLAG_LP_RUN;
++	if (!flags)
++		return true;
++	if (!lp_sys || !lp_ram || lp_bytes <= LP_VECTOR_BYTES + LP_SHARED_BYTES)
++		return false;
++	mode = lp_mode(NULL, &bytes);
++	if (!bytes || bytes > lp_bytes - LP_SHARED_BYTES)
++		return false;
++	if ((flags == SLEEP_FLAG_LP_KEEP && mode != LP_MODE_ALWAYS) ||
++	    (flags == SLEEP_FLAG_LP_RUN && mode != LP_MODE_SLEEP))
++		return false;
++	/* always programs keep their existing valid clock and wake source. */
++	return flags != SLEEP_FLAG_LP_KEEP || lp_running();
 +}
 +
 +static void __iomem *lp_shared(void)
@@ -640,7 +685,9 @@ request boot-commit staged from user space).
 +		return r;
 +
 +	mutex_lock(&sleep_lock);
-+	if (start) {
++	if (pending_state != SLEEP_IDLE) {
++		r = -EBUSY;
++	} else if (start) {
 +		r = lp_start(mode, period_ms, force);
 +	} else {
 +		if (lp_running() || lp_mode(NULL, NULL))
@@ -681,6 +728,10 @@ request boot-commit staged from user space).
 +	ssize_t r;
 +
 +	mutex_lock(&sleep_lock);
++	if (pending_state != SLEEP_IDLE) {
++		mutex_unlock(&sleep_lock);
++		return -EBUSY;
++	}
 +	if (!lp_stage)
 +		lp_stage = kmalloc(attr->size, GFP_KERNEL);
 +	if (!lp_stage) {
@@ -711,11 +762,20 @@ request boot-commit staged from user space).
 +			    const struct bin_attribute *attr, char *buf,
 +			    loff_t pos, size_t count)
 +{
-+	if (pos >= lp_bytes)
-+		return -EFBIG;
-+	count = min_t(size_t, count, lp_bytes - pos);
-+	memcpy_toio(lp_ram + pos, buf, count);
-+	return count;
++	ssize_t r;
++
++	mutex_lock(&sleep_lock);
++	if (pending_state != SLEEP_IDLE)
++		r = -EBUSY;
++	else if (pos >= lp_bytes)
++		r = -EFBIG;
++	else {
++		count = min_t(size_t, count, lp_bytes - pos);
++		memcpy_toio(lp_ram + pos, buf, count);
++		r = count;
++	}
++	mutex_unlock(&sleep_lock);
++	return r;
 +}
 +
 +static ssize_t deep_sleep_store(struct kobject *kobj, struct kobj_attribute *attr,
@@ -772,6 +832,10 @@ request boot-commit staged from user space).
 +		return -EINVAL;
 +
 +	mutex_lock(&sleep_lock);
++	if (pending_state != SLEEP_IDLE) {
++		mutex_unlock(&sleep_lock);
++		return -EBUSY;
++	}
 +	/* A user program has the LP core; the shim keeps or starts it. */
 +	switch (lp_mode(NULL, NULL)) {
 +	case LP_MODE_ALWAYS:
@@ -785,6 +849,10 @@ request boot-commit staged from user space).
 +		mutex_unlock(&sleep_lock);
 +		return -EBUSY;
 +	}
++	if (!lp_sleep_ready(req.flags)) {
++		mutex_unlock(&sleep_lock);
++		return -EINVAL;
++	}
 +	if (!req.timer_ms && !req.gpio_mask && !temp &&
 +	    !(req.flags & (SLEEP_FLAG_LP_KEEP | SLEEP_FLAG_LP_RUN))) {
 +		mutex_unlock(&sleep_lock);
@@ -797,9 +865,13 @@ request boot-commit staged from user space).
 +	}
 +	ktime_get_real_ts64(&now);
 +	req.seq = get_random_u32() | 1;
-+	write_request(&req, &now);
++	/* orderly_reboot() returns immediately: leave this request uncommitted. */
++	write_request(&req, &now, false);
 +	pending = req;
-+	pending_valid = true;
++	pending_state = SLEEP_REBOOT_WAIT;
++	pending_timeout_seq = req.seq;
++	pending_deadline = jiffies + SLEEP_REBOOT_TIMEOUT;
++	mod_delayed_work(system_percpu_wq, &sleep_timeout, SLEEP_REBOOT_TIMEOUT);
 +	mutex_unlock(&sleep_lock);
 +
 +	pr_info("sleep: deep sleep requested: seq=%u timer_ms=%u gpio=0x%04x high=0x%04x lp_period_ms=%u flags=0x%x; rebooting\n",
@@ -945,16 +1017,66 @@ request boot-commit staged from user space).
 + * back, which covers the /boot update request too: boot-commit stages it
 + * from user space.
 + */
++static void sleep_timeout_work(struct work_struct *work)
++{
++	u32 seq;
++
++	mutex_lock(&sleep_lock);
++	if (pending_state != SLEEP_REBOOT_WAIT ||
++	    pending.seq != pending_timeout_seq) {
++		mutex_unlock(&sleep_lock);
++		return;
++	}
++	if (time_before(jiffies, pending_deadline)) {
++		/* A newer request can replace an expired timer before it runs. */
++		unsigned long left = pending_deadline - jiffies;
++
++		mod_delayed_work(system_percpu_wq, &sleep_timeout, (long)left > 0 ? left : 1);
++		mutex_unlock(&sleep_lock);
++		return;
++	}
++	seq = pending.seq;
++	invalidate_pending_request();
++	pending_state = SLEEP_IDLE;
++	pending_timeout_seq = 0;
++	pending_deadline = 0;
++	mutex_unlock(&sleep_lock);
++	pr_warn("sleep: reboot notification timed out for seq=%u; request cancelled\n", seq);
++}
++
 +static int sleep_reboot_notify(struct notifier_block *nb, unsigned long action,
 +			       void *data)
 +{
-+	if (pending_valid && (pending.wall_sec_lo | pending.wall_sec_hi)) {
++	mutex_lock(&sleep_lock);
++	if (action == SYS_RESTART && pending_state == SLEEP_REBOOT_WAIT) {
 +		struct timespec64 now;
 +
-+		ktime_get_real_ts64(&now);
-+		write_request(&pending, &now);
++		if (time_after_eq(jiffies, pending_deadline)) {
++			invalidate_pending_request();
++			pending_state = SLEEP_IDLE;
++			pending_timeout_seq = 0;
++			pending_deadline = 0;
++			cancel_delayed_work(&sleep_timeout);
++			pr_warn("sleep: reboot notification expired for seq=%u; request cancelled\n",
++				pending.seq);
++		} else if (boot_update_pending()) {
++			invalidate_pending_request();
++			pending_state = SLEEP_IDLE;
++			pending_timeout_seq = 0;
++			pending_deadline = 0;
++			cancel_delayed_work(&sleep_timeout);
++			pr_info("sleep: seq=%u cancelled for pending boot update\n", pending.seq);
++		} else {
++			ktime_get_real_ts64(&now);
++			write_request(&pending, &now, true);
++			pending_state = SLEEP_REBOOT_RUNNING;
++			pending_timeout_seq = 0;
++			pending_deadline = 0;
++			cancel_delayed_work(&sleep_timeout);
++		}
 +	}
 +	mailbox_writeback(SLEEP_MAILBOX_PA, PAGE_SIZE);
++	mutex_unlock(&sleep_lock);
 +	return NOTIFY_DONE;
 +}
 +

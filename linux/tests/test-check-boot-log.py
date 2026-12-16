@@ -124,6 +124,12 @@ for snippet, args, want in (
     expect(rc == want, f"CPU check {args} {snippet!r}\n{out}")
 expect("CPU count not checked" in run(GOOD)[1], "legacy smoke test reports its scope")
 
+rom = b"ESP-ROM:esp32p4-eco2-20240710\n"
+rc, out = run(rom + b"boot: DEEP_SLEEP seq=1\n" + rom + GOOD + two, *smp)
+expect(rc == 0, f"sleep entry has no Linux handoff before the wake\n{out}")
+rc, out = run(GOOD + rom + two, *smp)
+expect(rc == 1, f"only the previous boot had userspace markers\n{out}")
+
 failed = b"[status] Runtime status updated: status=AP_DHCP_FAILED ip=192.168.4.1\n"
 up = b"[status] Runtime status updated: status=AP_ACTIVE ip=192.168.4.1\n"
 for tail, want in ((b"", 1), (failed, 1), (failed + up, 0), (up + failed, 1),

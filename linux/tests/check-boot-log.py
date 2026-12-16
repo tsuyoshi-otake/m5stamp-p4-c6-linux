@@ -67,7 +67,8 @@ CPU1_PROT = re.compile(r"C68 CPU1 PMA/PMP diff=")
 
 
 CPU_COUNT = re.compile(r"\bBrought up\s+\d+\s+nodes?,\s+(\d+)\s+CPUs?\b")
-STATUS = re.compile(r"(?:\[status\] Runtime status updated:\s+|^\s*)status=(\w+)\b")
+STATUS = re.compile(r"(?:\[status\] Runtime status updated:\s+|"
+                    r"M3-lab: SoftAP DHCP (?:recovered|remains unavailable); |^\s*)status=(\w+)\b")
 
 
 def check_cpus(lines: list[str], expected: int, online: str | None) -> tuple[bool, str]:
@@ -134,8 +135,19 @@ def check(lines: list[str], after_reboot: bool,
 
     if expect_cpus is not None or expect_ap_dhcp:
         # A previous success must not satisfy the next boot's requirements.
-        multiple = any(sum(marker in line for line in lines) > 1 for marker in
-                       ("Linux version ", "ESP-ROM:esp32p4", "C68 CPU1 WAITING"))
+        # Deep Sleep may start the ROM twice: the first boot only runs the
+        # shim to enter sleep; the second is the sole handoff to Linux.
+        seen = set()
+        multiple = False
+        for line in lines:
+            if "ESP-ROM:esp32p4" in line and seen:
+                multiple = True
+            for marker in ("Linux version ", "C68 CPU1 WAITING"):
+                if marker in line:
+                    multiple |= marker in seen
+                    seen.add(marker)
+            if CPU_COUNT.search(line) or any(p.search(line) for p in REQUIRED.values()):
+                seen.add("kernel evidence")
         results.append((not multiple, "one boot per capture"))
     if expect_cpus is not None:
         results.append(check_cpus(lines, expect_cpus, cpu_online))

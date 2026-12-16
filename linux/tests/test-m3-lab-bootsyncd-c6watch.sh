@@ -12,7 +12,7 @@ trap 'rm -rf -- "$tmp"' EXIT HUP INT TERM
 mkdir -p "$tmp"
 
 # Source just the watches; their globals are set by reset() below.
-sed -n '/^c6_watch()/,/^}/p; /^ap_watch()/,/^}/p; /^txpw_tick()/,/^}/p; /^txpw_watch()/,/^}/p; /^sta_watch()/,/^}/p' "$daemon" |
+sed -n '/^c6_watch()/,/^}/p; /^ap_watch()/,/^}/p; /^ap_dhcp_watch()/,/^}/p; /^txpw_tick()/,/^}/p; /^txpw_watch()/,/^}/p; /^sta_watch()/,/^}/p' "$daemon" |
 	sed "s|/run/.sta-wait|$tmp/sta-wait|g" > "$tmp/funcs.sh"
 
 # The S40network stand-in records how it was called.
@@ -39,6 +39,10 @@ reset() {
 	C6_TRIES=0
 	AP_MISS=0
 	AP_TRIES=0
+	AP_DHCP_MISS=0
+	AP_DHCP_PENDING=0
+	AP_DHCP_WAIT=0
+	AP_STATUS=""
 	TXPW_KEY=""
 	TXPW_ASKS=0
 	TXPW_WAIT=0
@@ -289,6 +293,18 @@ want_calls "no status file, no request" 0
 # asks for nothing on a connected link.
 reset
 echo "status=ok" > "$C6_OBS"
+status AP_DHCP_FAILED
+ticks 19
+want_calls "one AP DHCP failed look is not enough" 0
+ticks 1
+want_calls "two AP DHCP failed looks request one status check" 1
+[ "$(cat "$tmp/calls")" = "apply ap_dhcp_status" ] &&
+	echo "ok: the DHCP recovery request is targeted" ||
+	{ echo "FAIL: DHCP recovery request was '$(cat "$tmp/calls")'"; fails=$((fails + 1)); }
+
+# 19. TX power watch (#55): no cap (auto, or S40network has not run yet)
+reset
+echo "status=ok" > "$C6_OBS"
 link up 21
 ticks 100
 want_calls "no TX power file, no request" 0
@@ -419,10 +435,13 @@ ticks 20
 	echo "ok: dead link: only the re-init" ||
 	{ echo "FAIL: dead link: $(cat "$tmp/calls")"; fails=$((fails + 1)); }
 
-# 25. The loop's healthy path runs the TX power watch after the SoftAP one.
-sed -n '/^c6_watch()/,/^}/p' "$daemon" | grep -A1 '^		ap_watch$' | grep -q '^		txpw_watch$' &&
-	echo "ok: c6_watch runs txpw_watch on a link that answers" ||
-	{ echo "FAIL: txpw_watch is not called after ap_watch"; fails=$((fails + 1)); }
+# 25. The healthy path checks AP DHCP after reading AP status, then TX power.
+sed -n '/^c6_watch()/,/^}/p' "$daemon" | grep -A4 '^		ap_watch$' |
+	grep -q '^		ap_dhcp_watch$' &&
+sed -n '/^c6_watch()/,/^}/p' "$daemon" | grep -A4 '^		ap_watch$' |
+	grep -q '^		txpw_watch$' &&
+	echo "ok: c6_watch runs AP DHCP then txpw watch on a link that answers" ||
+	{ echo "FAIL: AP DHCP/txpw watches are not called after ap_watch"; fails=$((fails + 1)); }
 
 if [ "$fails" -eq 0 ]; then
 	echo "PASS: bootsyncd C6 link watch"

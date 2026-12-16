@@ -111,6 +111,9 @@ validate() { # $1 key, $2 value
 			# (1-9 digits + ms|s|m|h, or bare seconds; <= 3600000 ms).
 			n=${v%%[!0-9]*}; u=${v#"$n"}
 			case "$n" in ''|??????????*) bad "lp_period looks like 1s or 500ms"; return 1 ;; esac
+			# The input is decimal, including strings such as 010s.  ash
+			# arithmetic otherwise treats the leading zero as an octal prefix.
+			while [ "${n#0}" != "$n" ] && [ "${#n}" -gt 1 ]; do n=${n#0}; done
 			case "$u" in
 				ms) ms=$n ;;
 				''|s) ms=$((n * 1000)) ;;
@@ -149,8 +152,10 @@ validate() { # $1 key, $2 value
 # duplicate cannot revive a setting after its effective definition is gone.
 editor_del() {
 	{
+		_edit_n=0
 		while IFS= read -r _l || [ -n "$_l" ]; do
-			is_key_line "$_l" "$2" || printf '%s\n' "$_l"
+			_edit_n=$((_edit_n + 1))
+			is_key_line "$_l" "$2" "$_edit_n" || printf '%s\n' "$_l"
 		done
 	} < "$1" > "$1.new" || { rm -f "$1.new"; return 1; }
 	mv -f "$1.new" "$1"
@@ -161,8 +166,10 @@ editor_del() {
 editor_set() {
 	_s_done=0
 	{
+		_edit_n=0
 		while IFS= read -r _l || [ -n "$_l" ]; do
-			if is_key_line "$_l" "$2"; then
+			_edit_n=$((_edit_n + 1))
+			if is_key_line "$_l" "$2" "$_edit_n"; then
 				[ "$_s_done" -eq 0 ] || continue
 				_bom=""
 				case "$_l" in "$BOM"*) _bom=$BOM; _l=${_l#"$BOM"} ;; esac
@@ -310,6 +317,43 @@ _apply_count() {
 	return 0
 }
 
+# Report the result written atomically by S40network for the save generation
+# that just completed. A stale, partial, or malformed record is deliberately
+# not a success: the config may be saved even when a live regulatory change
+# still needs a reboot or could not be confirmed by the driver.
+_country_apply_report() { # $1 expected generation
+	[ "${APPLY_KEY:-}" = country ] || return 0
+	_country_file="$RUN_DIR/.netapply.country"
+	[ -r "$_country_file" ] || {
+		echo "m5-config: country saved; live application result is awaiting confirmation" >&2
+		return 0
+	}
+	_c_gen=""; _c_state=""; _c_requested=""; _c_applied=""
+	while IFS= read -r _c_line || [ -n "$_c_line" ]; do
+		case "$_c_line" in
+			generation=*) [ -z "$_c_gen" ] && _c_gen=${_c_line#generation=} ;;
+			state=*) [ -z "$_c_state" ] && _c_state=${_c_line#state=} ;;
+			requested=*) [ -z "$_c_requested" ] && _c_requested=${_c_line#requested=} ;;
+			applied=*) [ -z "$_c_applied" ] && _c_applied=${_c_line#applied=} ;;
+		esac
+	done < "$_country_file"
+	case "$_c_gen" in ''|*[!0-9]*) _c_gen="" ;; esac
+	if [ "$_c_gen" != "$1" ]; then
+		echo "m5-config: country saved; live application result is awaiting confirmation" >&2
+		return 0
+	fi
+	case "$_c_state" in
+		applied)
+			echo "m5-config: country applied: requested $_c_requested, driver reports $_c_applied" >&2 ;;
+		restart-required)
+			echo "m5-config: country saved; reboot required to confirm: requested $_c_requested, driver reports $_c_applied" >&2 ;;
+		failed)
+			echo "m5-config: country saved; live application failed: requested $_c_requested, driver reports $_c_applied" >&2 ;;
+		*)
+			echo "m5-config: country saved; live application result is awaiting confirmation" >&2 ;;
+	esac
+}
+
 # _uptime -> UP: whole seconds since boot, "" where /proc is not there.
 _uptime() {
 	UP=""
@@ -330,7 +374,12 @@ _uptime() {
 #
 # The menu does not wait: it stays up and starts nothing by itself.
 _apply_wait() {
-	[ "$_AWAIT" = 1 ] && [ "$APPLY_WAIT" -gt 0 ] || return 0
+	if [ "$_AWAIT" != 1 ] || [ "$APPLY_WAIT" -le 0 ]; then
+		if [ "${APPLY_KEY:-}" = country ]; then
+			echo "m5-config: country saved; awaiting driver confirmation" >&2
+		fi
+		return 0
+	fi
 	_uptime
 	_aw0=$UP
 	[ -n "$_aw0" ] || return 0
@@ -342,13 +391,18 @@ _apply_wait() {
 				_sp=0
 				while [ "$_sp" -lt 600 ]; do _sp=$((_sp + 1)); done
 			}
+			_country_apply_report "$AC"
 			return 0
 		fi
 		_nap 1 || :
 		_uptime
 		[ -n "$UP" ] && [ $((UP - _aw0)) -lt "$APPLY_WAIT" ] || break
 	done
-	echo "m5-config: saved; the change is still being applied" >&2
+	if [ "${APPLY_KEY:-}" = country ]; then
+		echo "m5-config: country saved; live application result is awaiting confirmation" >&2
+	else
+		echo "m5-config: saved; the change is still being applied" >&2
+	fi
 }
 
 # drive_write KEY VALUE set|del -- edit a key=value file in the image.

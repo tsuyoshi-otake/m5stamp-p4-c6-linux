@@ -40,6 +40,7 @@
 #include "esp_timer.h"
 #include "esp32p4/rom/ets_sys.h"
 #include "hal/cache_hal.h"
+#include "hal/lp_core_ll.h"
 #include "hal/rtc_hal.h"
 #include "hal/temperature_sensor_ll.h"
 #include "soc/lp_system_reg.h"
@@ -94,6 +95,10 @@ static uint64_t rtc_us_at_sleep;
 /* The LP core thresholds for the coming sleep (check_request). */
 static int32_t temp_base_mc;
 static uint32_t temp_low_raw, temp_high_raw;
+static temperature_sensor_handle_t temp_sensor;
+static uint32_t prepared_rtc_gpios;
+static bool prepared_lp, prepared_tsens;
+static bool prepared_timer, prepared_ext1, prepared_ulp;
 
 static uint32_t crc32_ieee(const void *data, uint32_t bytes)
 {
@@ -194,6 +199,37 @@ static int64_t div_ceil(int64_t a, int64_t b)
 	return -div_floor(-a, b);
 }
 
+/* Undo only resources that this request prepared before aborting it. */
+static void sleep_prepare_cleanup(void)
+{
+	if (prepared_ulp)
+		esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ULP);
+	if (prepared_ext1)
+		esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_EXT1);
+	if (prepared_timer)
+		esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
+	prepared_ulp = false;
+	prepared_ext1 = false;
+	prepared_timer = false;
+	for (int pin = 0; pin < 16; ++pin)
+		if (prepared_rtc_gpios & (1u << pin))
+			rtc_gpio_deinit(pin);
+	prepared_rtc_gpios = 0;
+	if (prepared_lp) {
+		ulp_lp_core_stop();
+		prepared_lp = false;
+	}
+	if (prepared_tsens) {
+		esp_sleep_sub_mode_config(ESP_SLEEP_USE_ADC_TSEN_MONITOR_MODE, false);
+		prepared_tsens = false;
+	}
+	if (temp_sensor) {
+		temperature_sensor_disable(temp_sensor);
+		temperature_sensor_uninstall(temp_sensor);
+		temp_sensor = NULL;
+	}
+}
+
 /*
  * Read the sensor and turn the request's thresholds into raw steps.  Returns
  * a skip reason when the temperature is already past one, as a wake pin at
@@ -202,14 +238,15 @@ static int64_t div_ceil(int64_t a, int64_t b)
 static uint32_t temp_prepare(const struct sleep_request *req)
 {
 	temperature_sensor_config_t cfg = TEMPERATURE_SENSOR_CONFIG_DEFAULT(-10, 80);
-	temperature_sensor_handle_t h = NULL;
 	float c;
 	uint32_t raw;
 	int32_t now_mc;
+	int64_t low = 0, high = 0;
+	bool low_active = false, high_active = false;
 
-	if (temperature_sensor_install(&cfg, &h) != ESP_OK ||
-	    temperature_sensor_enable(h) != ESP_OK ||
-	    temperature_sensor_get_celsius(h, &c) != ESP_OK)
+	if (temperature_sensor_install(&cfg, &temp_sensor) != ESP_OK ||
+	    temperature_sensor_enable(temp_sensor) != ESP_OK ||
+	    temperature_sensor_get_celsius(temp_sensor, &c) != ESP_OK)
 		return SLEEP_SKIP_BAD_REQUEST;
 	raw = temperature_sensor_ll_get_raw_value();
 	if (raw == 0)
@@ -220,22 +257,29 @@ static uint32_t temp_prepare(const struct sleep_request *req)
 	temp_low_raw = 0;
 	temp_high_raw = 0;
 	if (req->lp_temp_low_mc != SLEEP_TEMP_OFF) {
-		int64_t r = div_floor(((int64_t)req->lp_temp_low_mc - temp_base_mc) * 10,
-				      TSENS_MC_PER_STEP_X10);
-
-		if (r >= raw)
-			return SLEEP_SKIP_TEMP_ACTIVE;
-		/* Below the sensor's range it can never fire: leave it off. */
-		temp_low_raw = r >= 1 ? (uint32_t)r : 0;
+		low = div_floor(((int64_t)req->lp_temp_low_mc - temp_base_mc) * 10,
+				        TSENS_MC_PER_STEP_X10);
+		low_active = low >= raw;
 	}
 	if (req->lp_temp_high_mc != SLEEP_TEMP_OFF) {
-		int64_t r = div_ceil(((int64_t)req->lp_temp_high_mc - temp_base_mc) * 10,
-				     TSENS_MC_PER_STEP_X10);
-
-		if (r <= raw)
-			return SLEEP_SKIP_TEMP_ACTIVE;
-		temp_high_raw = r <= 255 ? (uint32_t)r : 0;
+		high = div_ceil(((int64_t)req->lp_temp_high_mc - temp_base_mc) * 10,
+				  TSENS_MC_PER_STEP_X10);
+		high_active = high <= raw;
 	}
+	/* Do not silently drop either inactive threshold: both must fit 1..255. */
+	if ((!low_active && req->lp_temp_low_mc != SLEEP_TEMP_OFF && low < 1) ||
+	    (!high_active && req->lp_temp_high_mc != SLEEP_TEMP_OFF && high > 255)) {
+		ets_printf("boot: DEEP_SLEEP temp_range low=%d high=%d"
+			   " requested_low=%d requested_high=%d\n", (int)low, (int)high,
+			   (int)req->lp_temp_low_mc, (int)req->lp_temp_high_mc);
+		return SLEEP_SKIP_TEMP_RANGE;
+	}
+	if (low_active || high_active)
+		return SLEEP_SKIP_TEMP_ACTIVE;
+	if (req->lp_temp_low_mc != SLEEP_TEMP_OFF)
+		temp_low_raw = (uint32_t)low;
+	if (req->lp_temp_high_mc != SLEEP_TEMP_OFF)
+		temp_high_raw = (uint32_t)high;
 	ets_printf("boot: DEEP_SLEEP temp now=%d mC raw=%u low_raw=%u high_raw=%u period_ms=%u\n",
 		   (int)now_mc, (unsigned)raw, (unsigned)temp_low_raw,
 		   (unsigned)temp_high_raw, (unsigned)req->lp_period_ms);
@@ -256,9 +300,14 @@ static bool lp_start(const struct sleep_request *req)
 	ulp_high_raw = temp_high_raw;
 	if (ulp_lp_core_run(&cfg) != ESP_OK)
 		return false;
+	prepared_lp = true;
 	/* Keep the SAR/TSENS powered in sleep; IDF turns it off otherwise. */
-	esp_sleep_sub_mode_config(ESP_SLEEP_USE_ADC_TSEN_MONITOR_MODE, true);
-	esp_sleep_enable_ulp_wakeup();
+	if (esp_sleep_sub_mode_config(ESP_SLEEP_USE_ADC_TSEN_MONITOR_MODE, true) != ESP_OK)
+		return false;
+	prepared_tsens = true;
+	if (esp_sleep_enable_ulp_wakeup() != ESP_OK)
+		return false;
+	prepared_ulp = true;
 	return true;
 }
 
@@ -270,6 +319,7 @@ static bool lp_start(const struct sleep_request *req)
 static bool lp_user_start(void)
 {
 	uint32_t info = REG_READ(LP_SYSTEM_REG_LP_STORE12_REG);
+	uint32_t bytes = info & 0x003fffffu;
 	ulp_lp_core_cfg_t cfg = {
 		.wakeup_source = ULP_LP_CORE_WAKEUP_SOURCE_LP_TIMER |
 				 ULP_LP_CORE_WAKEUP_SOURCE_HP_CPU,
@@ -278,9 +328,37 @@ static bool lp_user_start(void)
 	};
 
 	if (info >> 24 != LP_PROGRAM_MAGIC ||
-	    ((info >> 22) & 3u) != LP_PROGRAM_MODE_SLEEP)
+	    ((info >> 22) & 3u) != LP_PROGRAM_MODE_SLEEP ||
+	    !bytes || bytes > CONFIG_ULP_COPROC_RESERVE_MEM - sizeof(ulp_lp_core_memory_shared_cfg_t))
 		return false;
-	return ulp_lp_core_run(&cfg) == ESP_OK;
+	if (ulp_lp_core_run(&cfg) != ESP_OK)
+		return false;
+	prepared_lp = true;
+	return true;
+}
+
+/* The shim independently rejects a stale Linux LP registration. */
+static bool lp_request_valid(const struct sleep_request *req)
+{
+	uint32_t info = REG_READ(LP_SYSTEM_REG_LP_STORE12_REG);
+	uint32_t bytes = info & 0x003fffffu;
+	uint32_t mode = (info >> 22) & 3u;
+
+	if (!(req->flags & (SLEEP_FLAG_LP_KEEP | SLEEP_FLAG_LP_RUN)))
+		return true;
+	if (info >> 24 != LP_PROGRAM_MAGIC || !bytes ||
+	    bytes > CONFIG_ULP_COPROC_RESERVE_MEM - sizeof(ulp_lp_core_memory_shared_cfg_t))
+		return false;
+	if (req->flags & SLEEP_FLAG_LP_KEEP) {
+		/* The registration survives a reset, even if the program stopped.
+		 * Match lp_running() in the kernel before relying on an LP wake. */
+		uint32_t sources = LP_CORE_LL_WAKEUP_SOURCE_LP_TIMER |
+				   LP_CORE_LL_WAKEUP_SOURCE_HP_CPU;
+
+		return mode == LP_PROGRAM_MODE_ALWAYS && LPPERI.clk_en.ck_en_lp_core &&
+		       (lp_core_ll_get_wakeup_source() & sources);
+	}
+	return !(req->flags & SLEEP_FLAG_LP_RUN) || mode == LP_PROGRAM_MODE_SLEEP;
 }
 
 /* The LP core's results, read after the wake; it is stopped first. */
@@ -387,6 +465,8 @@ static uint32_t check_request(const struct sleep_request *req, bool button)
 	/* One LP core: a user program or the temperature check. */
 	if (lp_user && (temp || lp_user == (SLEEP_FLAG_LP_KEEP | SLEEP_FLAG_LP_RUN)))
 		return SLEEP_SKIP_BAD_REQUEST;
+	if (!lp_request_valid(req))
+		return SLEEP_SKIP_LP_UNAVAILABLE;
 	if (req->gpio_mask & ~BOARD_SLEEP_WAKE_GPIO_MASK)
 		return SLEEP_SKIP_BAD_REQUEST;
 	if (temp != (req->lp_period_ms != 0) ||
@@ -404,15 +484,21 @@ static uint32_t check_request(const struct sleep_request *req, bool button)
 
 		if (!(req->gpio_mask & bit))
 			continue;
-		rtc_gpio_init(pin);
-		rtc_gpio_set_direction(pin, RTC_GPIO_MODE_INPUT_ONLY);
-		rtc_gpio_pullup_dis(pin);
-		rtc_gpio_pulldown_dis(pin);
+		if (rtc_gpio_init(pin) != ESP_OK)
+			return SLEEP_SKIP_BAD_REQUEST;
+		prepared_rtc_gpios |= bit;
+		if (rtc_gpio_set_direction(pin, RTC_GPIO_MODE_INPUT_ONLY) != ESP_OK ||
+		    rtc_gpio_pullup_dis(pin) != ESP_OK ||
+		    rtc_gpio_pulldown_dis(pin) != ESP_OK)
+			return SLEEP_SKIP_BAD_REQUEST;
 		if (req->flags & SLEEP_FLAG_PULL) {
-			if (high)
-				rtc_gpio_pulldown_en(pin);
-			else
-				rtc_gpio_pullup_en(pin);
+			if (high) {
+				if (rtc_gpio_pulldown_en(pin) != ESP_OK)
+					return SLEEP_SKIP_BAD_REQUEST;
+			} else {
+				if (rtc_gpio_pullup_en(pin) != ESP_OK)
+					return SLEEP_SKIP_BAD_REQUEST;
+			}
 		}
 	}
 	esp_rom_delay_us(2000);
@@ -424,16 +510,13 @@ static uint32_t check_request(const struct sleep_request *req, bool button)
 			active |= bit;
 	}
 	if (active) {
-		for (int pin = 0; pin < 16; ++pin)
-			if (req->gpio_mask & (1u << pin))
-				rtc_gpio_deinit(pin);
 		report.skipped_gpio = active;
 		return SLEEP_SKIP_GPIO_ACTIVE;
 	}
 	return temp ? temp_prepare(req) : SLEEP_SKIP_NONE;
 }
 
-static void enter_sleep(const struct sleep_request *req)
+static uint32_t enter_sleep(const struct sleep_request *req)
 {
 	uint32_t high = req->gpio_mask & req->gpio_high;
 	uint32_t low = req->gpio_mask & ~req->gpio_high;
@@ -442,24 +525,42 @@ static void enter_sleep(const struct sleep_request *req)
 	ets_printf("boot: DEEP_SLEEP seq=%u timer_ms=%u gpio=0x%04x high=0x%04x\n",
 		   (unsigned)req->seq, (unsigned)req->timer_ms,
 		   (unsigned)req->gpio_mask, (unsigned)high);
-	c6_power_off();
-	if (req->timer_ms)
-		esp_sleep_enable_timer_wakeup((uint64_t)req->timer_ms * 1000u);
 	rtc_hal_ext1_clear_wakeup_status();
+	if (req->timer_ms) {
+		if (esp_sleep_enable_timer_wakeup((uint64_t)req->timer_ms * 1000u) != ESP_OK) {
+			ets_printf("boot: DEEP_SLEEP timer preparation failed; not sleeping\n");
+			return SLEEP_SKIP_BAD_REQUEST;
+		}
+		prepared_timer = true;
+	}
+	if (high) {
+		if (esp_sleep_enable_ext1_wakeup_io(high, ESP_EXT1_WAKEUP_ANY_HIGH) != ESP_OK) {
+			ets_printf("boot: DEEP_SLEEP high GPIO preparation failed; not sleeping\n");
+			return SLEEP_SKIP_BAD_REQUEST;
+		}
+		prepared_ext1 = true;
+	}
+	if (low) {
+		if (esp_sleep_enable_ext1_wakeup_io(low, ESP_EXT1_WAKEUP_ANY_LOW) != ESP_OK) {
+			ets_printf("boot: DEEP_SLEEP low GPIO preparation failed; not sleeping\n");
+			return SLEEP_SKIP_BAD_REQUEST;
+		}
+		prepared_ext1 = true;
+	}
+	if ((req->flags & (SLEEP_FLAG_LP_KEEP | SLEEP_FLAG_LP_RUN)) &&
+	    esp_sleep_enable_ulp_wakeup() != ESP_OK) {
+		ets_printf("boot: DEEP_SLEEP ULP wake preparation failed; not sleeping\n");
+		return SLEEP_SKIP_LP_UNAVAILABLE;
+	}
+	if (req->flags & (SLEEP_FLAG_LP_KEEP | SLEEP_FLAG_LP_RUN))
+		prepared_ulp = true;
 	if ((req->lp_period_ms && !lp_start(req)) ||
 	    ((req->flags & SLEEP_FLAG_LP_RUN) && !lp_user_start())) {
 		ets_printf("boot: DEEP_SLEEP LP core did not start; not sleeping\n");
-		report.skipped = SLEEP_SKIP_BAD_REQUEST;
-		return;
+		return SLEEP_SKIP_LP_UNAVAILABLE;
 	}
-	/* A user program may wake the chip; with LP_KEEP it just runs on. */
-	if (req->flags & (SLEEP_FLAG_LP_KEEP | SLEEP_FLAG_LP_RUN))
-		esp_sleep_enable_ulp_wakeup();
-	if (high)
-		esp_sleep_enable_ext1_wakeup_io(high, ESP_EXT1_WAKEUP_ANY_HIGH);
-	if (low)
-		esp_sleep_enable_ext1_wakeup_io(low, ESP_EXT1_WAKEUP_ANY_LOW);
-
+	/* Do not count the C6 power-off pulse as time spent asleep. */
+	c6_power_off();
 	rtc_now = esp_rtc_get_time_us();
 	lp_state.req = *req;
 	lp_state.rtc_us_lo = (uint32_t)rtc_now;
@@ -469,6 +570,7 @@ static void enter_sleep(const struct sleep_request *req)
 	lp_state.magic = LP_STATE_MAGIC;
 	lp_state.crc32 = crc32_ieee(&lp_state, offsetof(struct lp_sleep_state, crc32));
 	esp_deep_sleep_start();
+	return SLEEP_SKIP_BAD_REQUEST;
 }
 
 void deep_sleep_early(void)
@@ -503,9 +605,11 @@ void deep_sleep_early(void)
 			    &zero, sizeof(zero));
 	}
 	report.skipped = check_request(&req, report.button);
-	/* Returns only when the LP core did not start; it sets skipped then. */
 	if (report.skipped == SLEEP_SKIP_NONE)
-		enter_sleep(&req);
+		report.skipped = enter_sleep(&req);
+	if (report.skipped != SLEEP_SKIP_NONE) {
+		sleep_prepare_cleanup();
+	}
 	report.seq = req.seq;
 	ets_printf("boot: DEEP_SLEEP skipped seq=%u reason=%u gpio=0x%04x\n",
 		   (unsigned)req.seq, (unsigned)report.skipped,

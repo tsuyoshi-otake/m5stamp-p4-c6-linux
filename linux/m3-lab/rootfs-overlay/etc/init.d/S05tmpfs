@@ -131,12 +131,35 @@ read_build_date() {
 	done < "$1"
 }
 
-# The first "key=" value in config.txt (CRLF and blanks allowed).
+# The first exact "key=" value in config.txt.  Strip a UTF-8 BOM only from
+# the first line, accept LF/CRLF/no final newline, and trim only the outside
+# of a value -- blanks inside a program name are not silently rewritten.
+lp_markers=$(printf '\r.\357\273\277')
+lp_cr=${lp_markers%%.*}
+lp_bom=${lp_markers#*.}
+lp_tab=$(printf '\t')
 config_value() {
-	# This runs under set -e. A missing config still selects the defaults.
-	sed -n -e "s/$lp_cr\$//" \
-		-e "/^[[:blank:]]*$1[[:blank:]]*=/{s/^[^=]*=//;s/[[:blank:]]//g;p;q;}" \
-		/tmp/config.txt 2>/dev/null || :
+	_cv_key=$1
+	_cv_first=1
+	[ -r /tmp/config.txt ] || { printf '%s' "${2:-}"; return 0; }
+	while IFS= read -r _cv_line || [ -n "$_cv_line" ]; do
+		_cv_line=${_cv_line%"$lp_cr"}
+		if [ "$_cv_first" -eq 1 ]; then
+			case "$_cv_line" in "$lp_bom"*) _cv_line=${_cv_line#"$lp_bom"} ;; esac
+			_cv_first=0
+		fi
+		case "$_cv_line" in *=*) ;; *) continue ;; esac
+		_cv_name=${_cv_line%%=*}
+		_cv_value=${_cv_line#*=}
+		while :; do case "$_cv_name" in " "*|"$lp_tab"*) _cv_name=${_cv_name#?} ;; *) break ;; esac; done
+		while :; do case "$_cv_name" in *" "|*"$lp_tab") _cv_name=${_cv_name%?} ;; *) break ;; esac; done
+		[ "$_cv_name" = "$_cv_key" ] || continue
+		while :; do case "$_cv_value" in " "*|"$lp_tab"*) _cv_value=${_cv_value#?} ;; *) break ;; esac; done
+		while :; do case "$_cv_value" in *" "|*"$lp_tab") _cv_value=${_cv_value%?} ;; *) break ;; esac; done
+		printf '%s\n' "$_cv_value"
+		return 0
+	done < /tmp/config.txt
+	printf '%s' "${2:-}"
 }
 
 # LP core program (#59): lp_core=always (default), sleep or off, lp_program=
@@ -147,28 +170,11 @@ config_value() {
 lp_core_start() {
 	lpc=/sys/kernel/board/lp_core
 	[ -w "$lpc/control" ] || return 0
-	lp_cr=$(printf '\r')
 	lp_mode=$(config_value lp_core)
 	lp_mode=${lp_mode:-always}
 	lp_prog=$(config_value lp_program)
 	lp_prog=${lp_prog:-lp.bin}
 	case "$lp_prog" in /*) ;; *) lp_prog=/boot/$lp_prog ;; esac
-	lp_period=$(config_value lp_period)
-	lp_period=${lp_period:-1s}
-	lp_n=${lp_period%%[!0-9]*}
-	lp_unit=${lp_period#"$lp_n"}
-	lp_ms=""
-	case "$lp_n" in
-		''|??????????*) ;;
-		*)
-			case "$lp_unit" in
-				ms) lp_ms=$lp_n ;;
-				''|s) lp_ms=$((lp_n * 1000)) ;;
-				m) lp_ms=$((lp_n * 60000)) ;;
-				h) lp_ms=$((lp_n * 3600000)) ;;
-			esac
-			;;
-	esac
 	chgrp m5 "$lpc/memory" 2>/dev/null && chmod 640 "$lpc/memory" 2>/dev/null || true
 	if grep -qx 'button=1' /sys/kernel/board/wake_info 2>/dev/null; then
 		es_log "ES_LP: BOOT held; LP core left as it is"
@@ -183,6 +189,25 @@ lp_core_start() {
 		echo stop > "$lpc/control" 2>/dev/null || true
 		return 0
 	fi
+	lp_period=$(config_value lp_period)
+	lp_period=${lp_period:-1s}
+	lp_n=${lp_period%%[!0-9]*}
+	lp_unit=${lp_period#"$lp_n"}
+	lp_ms=""
+	case "$lp_n" in
+		''|??????????*) ;;
+		*)
+			# ash treats a leading zero as octal.  Normalize the checked
+			# decimal digit string before handing it to arithmetic.
+			while [ "${lp_n#0}" != "$lp_n" ] && [ "${#lp_n}" -gt 1 ]; do lp_n=${lp_n#0}; done
+			case "$lp_unit" in
+				ms) lp_ms=$lp_n ;;
+				''|s) lp_ms=$((lp_n * 1000)) ;;
+				m) lp_ms=$((lp_n * 60000)) ;;
+				h) lp_ms=$((lp_n * 3600000)) ;;
+			esac
+			;;
+	esac
 	if [ -z "$lp_ms" ] || [ "$lp_ms" -gt 3600000 ]; then
 		es_log "ES_LP FAIL: lp_period=$lp_period (0, 500ms, 1s, 1m, ... up to 1h)"
 		return 0
@@ -582,15 +607,17 @@ EOF
 		done < /sys/kernel/board/wake_info
 		es_log "ES_WAKE: reason=$wake button=$button"
 		[ "$button" -eq 1 ] && : > /run/.autorun-hold
-		if grep -q '^[[:space:]]*deepsleep[[:space:]]*=[[:space:]]*no' /tmp/config.txt 2>/dev/null; then
-			es_log "ES_WAKE: deepsleep=no in config.txt; root only"
-		else
+		deep_cfg=$(config_value deepsleep yes)
+		case "$deep_cfg" in
+			no) es_log "ES_WAKE: deepsleep=no in config.txt; root only" ;;
+			yes)
 			for f in deep_sleep sleep_memory; do
 				chgrp m5 "/sys/kernel/board/$f" 2>/dev/null &&
 					chmod 660 "/sys/kernel/board/$f" 2>/dev/null ||
 					es_log "ES_WAKE FAIL: could not open $f to group m5"
-			done
-		fi
+			done ;;
+			*) es_log "ES_WAKE FAIL: invalid deepsleep=$deep_cfg in config.txt; root only" ;;
+		esac
 	fi
 
 	# bootsync saves the drive when the host's writes change the image after
