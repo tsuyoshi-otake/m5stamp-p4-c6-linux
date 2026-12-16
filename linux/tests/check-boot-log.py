@@ -6,7 +6,12 @@ resetting the board), then run:
 
     python3 linux/tests/check-boot-log.py boot.bin
     python3 linux/tests/check-boot-log.py --after-reboot boot-after-reboot.bin
-    python3 linux/tests/check-boot-log.py --expect-kernel-build "#1 SMP ..." boot.bin
+    python3 linux/tests/check-boot-log.py --expect-cpus 2 --expect-kernel-build "#1 SMP ..." boot.bin
+    python3 linux/tests/check-boot-log.py --expect-cpus 2 --cpu-online 0-1 --expect-ap-dhcp ap.bin
+
+Use one boot per capture. For a quiet kernel supply the literal contents of
+/sys/devices/system/cpu/online read during that boot, never the expected value.
+Use --expect-ap-dhcp when the board is the DHCP server, not for a station.
 
 --after-reboot is for the capture that follows a plain `reboot`; that boot
 must not report a crash capsule (#19).  --expect-kernel-build fails unless
@@ -45,6 +50,7 @@ FORBIDDEN = {
     # that the SDIO link stayed clean; a failed check is a failed boot.
     "SoftAP failure": re.compile(r"M3-lab: SoftAP FAILED"),
     # #5: CPU1 must read back CPU0's PMA/PMP (SMP boot-shim only).
+    "CPU1 startup failure": re.compile(r"\bCPU1: failed to (?:come online|start)\b"),
     "CPU1 protection mismatch": re.compile(r"C68 CPU1 PMA/PMP diff=(?!0{8}\b)"),
 }
 
@@ -60,13 +66,57 @@ CPU1_WAITING = re.compile(r"C68 CPU1 WAITING")
 CPU1_PROT = re.compile(r"C68 CPU1 PMA/PMP diff=")
 
 
+CPU_COUNT = re.compile(r"\bBrought up\s+\d+\s+nodes?,\s+(\d+)\s+CPUs?\b")
+STATUS = re.compile(r"(?:\[status\] Runtime status updated:\s+|^\s*)status=(\w+)\b")
+
+
+def check_cpus(lines: list[str], expected: int, online: str | None) -> tuple[bool, str]:
+    # CPU1 WAITING is the shim handing off, not proof that Linux brought it up.
+    counts = {int(m[1]) for line in lines if (m := CPU_COUNT.search(line))}
+    if len(counts) > 1:
+        return False, "conflicting boot CPU counts"
+    count = next(iter(counts), None)
+    evidence = []
+    if count is not None:
+        evidence.append(f"boot={count}")
+    if online is not None:
+        # Exactly the sets possible on the P4, with CPU0 as the boot CPU.
+        live = {"0": 1, "0-1": 2, "0,1": 2}.get(online.strip())
+        if live is None:
+            return False, "invalid CPU online list"
+        if count is not None and live != count:
+            return False, f"conflicting CPU evidence: boot={count} online={online}"
+        count = live
+        evidence.append(f"online={online}")
+    if count is None:
+        return False, "no CPU count evidence for this boot"
+    return count == expected, f"expected {expected} CPUs: " + ", ".join(evidence)
+
+
+def check_ap_dhcp(lines: list[str]) -> tuple[bool, str]:
+    started = False
+    state = None
+    for line in lines:
+        if "M3-lab: SoftAP started" in line:
+            started = True
+            state = None
+        elif "M3-lab: association complete" in line:
+            started = False
+            state = None
+        elif started and (m := STATUS.search(line)):
+            state = m[1]
+    return state == "AP_ACTIVE", f"final SoftAP DHCP status: {state or 'missing'}"
+
+
 def read_lines(path: Path) -> list[str]:
     text = path.read_bytes().decode("utf-8", errors="replace")
     return [line.rstrip("\r") for line in text.split("\n")]
 
 
 def check(lines: list[str], after_reboot: bool,
-          expect_kernel_build: str | None = None) -> list[tuple[bool, str]]:
+          expect_kernel_build: str | None = None, *, expect_cpus: int | None = None,
+          cpu_online: str | None = None,
+          expect_ap_dhcp: bool = False) -> list[tuple[bool, str]]:
     results: list[tuple[bool, str]] = []
 
     for name, pattern in REQUIRED.items():
@@ -81,6 +131,16 @@ def check(lines: list[str], after_reboot: bool,
         hit = next((line for line in lines if CPU1_PROT.search(line)), None)
         results.append((hit is not None,
                         "CPU1 protection reported" + (f": {hit.strip()}" if hit else "")))
+
+    if expect_cpus is not None or expect_ap_dhcp:
+        # A previous success must not satisfy the next boot's requirements.
+        multiple = any(sum(marker in line for line in lines) > 1 for marker in
+                       ("Linux version ", "ESP-ROM:esp32p4", "C68 CPU1 WAITING"))
+        results.append((not multiple, "one boot per capture"))
+    if expect_cpus is not None:
+        results.append(check_cpus(lines, expect_cpus, cpu_online))
+    if expect_ap_dhcp:
+        results.append(check_ap_dhcp(lines))
 
     if after_reboot:
         hits = [line.strip() for line in lines if CRASH_CAPSULE.search(line)]
@@ -116,10 +176,22 @@ def main(argv: list[str] | None = None) -> int:
                         help="the capture follows a plain reboot; fail on a crash capsule")
     parser.add_argument("--expect-kernel-build", metavar="STRING",
                         help="fail unless the capture's Linux version line contains STRING")
+    parser.add_argument("--expect-cpus", type=int, choices=(1, 2),
+                        help="require the actual online CPU count")
+    parser.add_argument("--cpu-online", metavar="LIST",
+                        help="same-boot /sys/devices/system/cpu/online contents")
+    parser.add_argument("--expect-ap-dhcp", action="store_true",
+                        help="require the last SoftAP status to be AP_ACTIVE")
     args = parser.parse_args(argv)
+    if args.cpu_online is not None and args.expect_cpus is None:
+        parser.error("--cpu-online requires --expect-cpus")
 
     lines = read_lines(args.capture)
-    results = check(lines, args.after_reboot, args.expect_kernel_build)
+    results = check(lines, args.after_reboot, args.expect_kernel_build,
+                    expect_cpus=args.expect_cpus, cpu_online=args.cpu_online,
+                    expect_ap_dhcp=args.expect_ap_dhcp)
+    if args.expect_cpus is None:
+        print("INFO: CPU count not checked (use --expect-cpus)")
     for ok, message in results:
         print(f"{'PASS' if ok else 'FAIL'}: {message}")
     for name, pattern in WARN.items():

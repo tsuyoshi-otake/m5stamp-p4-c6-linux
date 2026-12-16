@@ -101,4 +101,36 @@ rc, out = run(GOOD.replace(b"Linux version", b"Kernel release"), "--expect-kerne
 expect(rc == 1 and "FAIL: expected kernel build" in out,
        f"a capture without a Linux version line is caught\n{out}")
 
+two = b"smp: Brought up 1 node, 2 CPUs\r\n"
+one = b"Brought up 1 node, 1 CPU\n"
+smp = ("--expect-cpus", "2")
+for snippet, args, want in (
+    (two, smp, 0),
+    (b"Brought up 2 nodes, 2 CPUs\n", smp, 0),
+    (one, smp, 1),
+    (one, ("--expect-cpus", "1"), 0),
+    (two + one, smp, 1),
+    (b"", smp, 1),
+    (b"", (*smp, "--cpu-online", "0-1"), 0),
+    (two, (*smp, "--cpu-online", "0,1"), 0),
+    (two, (*smp, "--cpu-online", "0"), 1),
+    (two, (*smp, "--cpu-online", "1-0"), 1),
+    (two + GOOD, smp, 1),
+    (two + b"CPU1: failed to come online\n", smp, 1),
+    (b"CPU1: failed to start\n", (), 1),
+    (two + prot % b"00000001", smp, 1),
+):
+    rc, out = run(GOOD + snippet, *args)
+    expect(rc == want, f"CPU check {args} {snippet!r}\n{out}")
+expect("CPU count not checked" in run(GOOD)[1], "legacy smoke test reports its scope")
+
+failed = b"[status] Runtime status updated: status=AP_DHCP_FAILED ip=192.168.4.1\n"
+up = b"[status] Runtime status updated: status=AP_ACTIVE ip=192.168.4.1\n"
+for tail, want in ((b"", 1), (failed, 1), (failed + up, 0), (up + failed, 1),
+                   (up + b"M3-lab: SoftAP started\n", 1),
+                   (up + b"M3-lab: association complete\n", 1),
+                   (up + GOOD, 1), (b"status=AP_ACTIVE\n", 0)):
+    rc, out = run(GOOD + tail, "--expect-ap-dhcp")
+    expect(rc == want, f"AP status {tail!r}\n{out}")
+
 print("PASS: check-boot-log flags failures and passes a clean boot")
