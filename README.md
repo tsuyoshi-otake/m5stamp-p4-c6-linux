@@ -126,9 +126,13 @@ Every board gets its own credentials on first boot; no SSID or password is share
 
 ## Memory use and pipeline performance
 
-The [current release](https://github.com/tsuyoshi-otake/m5stamp-p4-c6-linux/releases/tag/v0.6.8) is **v0.6.8**. It preserves pending DHCP work when a stop request fails, clears obsolete retries after a lease and handles a return to automatic transmit power after a pre-scan limit.
+The [current release](https://github.com/tsuyoshi-otake/m5stamp-p4-c6-linux/releases/tag/v0.6.9) is **v0.6.9**. Deep Sleep cancels a request if any specified temperature limit cannot be monitored. Once Linux accepts a request it blocks further sleep requests and LP program or memory writes until the reboot handoff. If the handoff takes 60 seconds, the request expires.
 
-Network apply failures and sustained one-way traffic with rising TCP retries are logged. The paired tests completed 60 MiB of transfers. See the [hardware checks](linux/tests/v0.6.8-hardware-validation-2026-12-15.md), [measurements](docs/benchmarks/2026-12-15-network-recovery/README.md) and [open transfer investigation](https://github.com/tsuyoshi-otake/m5stamp-p4-c6-linux/issues/102).
+Times with leading zeroes are decimal. For example, `08s` means eight seconds. Boot and configuration tools recognize an initial UTF-8 BOM. A delayed station connection uses the selected NTP setting. Country changes are checked against the driver, and a recovered SoftAP DHCP server can return to `AP_ACTIVE` without restarting the AP.
+
+The Stamp-P4 wake mask remains `0xfdff`. Run `deepsleep --help` to see the pins allowed by the running kernel.
+
+See the [hardware checks](linux/tests/v0.6.9-hardware-validation-2026-12-16.md) and the [previous network measurements](docs/benchmarks/2026-12-15-network-recovery/README.md). The [transfer investigation](https://github.com/tsuyoshi-otake/m5stamp-p4-c6-linux/issues/102) is tracked separately.
 
 With network monitoring enabled, `bootsyncd` used **144 KiB** of the process pool in a 30-minute on-board test, down from 896 KiB (752 KiB saved, about 84%). The idle loop runs in C. A shell handles each drive import and exits afterward. `m5-config` loads the editor, device menus and touch keyboard only when needed. Existing commands and settings are unchanged.
 
@@ -150,10 +154,10 @@ Stamp-P4 retains the standard SLUB configuration and existing memory settings. W
 
 ### 1. Download Release Package
 
-**v0.6.8** improves Wi-Fi recovery and error reporting.
+**v0.6.9** checks wake conditions before entering Deep Sleep.
 When `m5-config` requests access, safely eject the drive on the PC within
 30 seconds. The board imports the final PC changes before editing the image.
-See the [hardware validation record](linux/tests/v0.6.8-hardware-validation-2026-12-15.md).
+See the [hardware validation record](linux/tests/v0.6.9-hardware-validation-2026-12-16.md).
 
 <!-- 55b keep -->
 > **v0.6.1** is v0.6.0 with the `wifi_txpower` setting ([Tab5 #55](https://github.com/tsuyoshi-otake/m5stack-tab5-linux/issues/55), see "Wi-Fi Configuration"):
@@ -366,8 +370,8 @@ See the [hardware validation record](linux/tests/v0.6.8-hardware-validation-2026
 > the GPL corresponding source (`*-legal-info.tar.gz`, #31).
 
 Download either the monolithic 16MB raw flash image or the partition zip package from the [Releases](https://github.com/tsuyoshi-otake/m5stamp-p4-c6-linux/releases) page:
-- **`m5stamp-p4-c6-linux-smp-v0.6.8-16mb.bin.gz`**: Full 16 MiB image for installation or recovery. **Overwrites existing settings.**
-- **`m5stamp-p4-c6-linux-smp-v0.6.8.zip`**: Individual partition binaries with automated PowerShell flash script.
+- **`m5stamp-p4-c6-linux-smp-v0.6.9-16mb.bin.gz`**: Full 16 MiB image for installation or recovery. **Overwrites existing settings.**
+- **`m5stamp-p4-c6-linux-smp-v0.6.9.zip`**: Individual partition binaries with automated PowerShell flash script.
 
 ### 2. Flash using `esptool.py`
 
@@ -408,8 +412,8 @@ and the expected C6 version before reinstalling Linux.
 
 #### Option A — overwrite all 16 MiB, including existing settings
 ```bash
-gzip -d m5stamp-p4-c6-linux-smp-v0.6.8-16mb.bin.gz
-esptool.py --chip esp32p4 --port COM10 --baud 460800 write_flash 0x0 m5stamp-p4-c6-linux-smp-v0.6.8-16mb.bin
+gzip -d m5stamp-p4-c6-linux-smp-v0.6.9-16mb.bin.gz
+esptool.py --chip esp32p4 --port COM10 --baud 460800 write_flash 0x0 m5stamp-p4-c6-linux-smp-v0.6.9-16mb.bin
 ```
 
 #### Option B — recommended for updates that keep settings
@@ -960,7 +964,7 @@ than one happened at the same check):
 | `slept_ms` | How long the board slept. |
 | `gpio_status` | The wake pins that woke it, as a bit mask. |
 | `button` | `1` if BOOT was held when the board started. |
-| `skipped` | Why the last request did not sleep: `none`, `button`, `gpio_active`, `temp_active`, `bad_request`, `boot_update`. |
+| `skipped` | Why the last request did not sleep: `none`, `button`, `gpio_active`, `temp_active`, `temp_range`, `lp_unavailable`, `bad_request`, `boot_update`. |
 | `temp_checks`, `temp_last`, `temp_min`, `temp_max` | After a sleep with a temperature limit: how many checks the LP core made and what it read (degC). |
 | `clock` | `restored` when the clock was carried over the sleep. |
 
@@ -986,7 +990,9 @@ than one happened at the same check):
   and cools down within minutes of going to sleep, so a `--temp-below` limit
   close to the temperature at sleep time fires within seconds.
 - A limit that is already passed when going to sleep refuses the sleep
-  (`skipped=temp_active`).
+  (`skipped=temp_active`). A limit outside the raw sensor range cancels the
+  whole request (`skipped=temp_range`), even with a timer. An unavailable
+  LP wake program cancels it with `skipped=lp_unavailable`.
 - The check needs the LP core, so it is refused while an LP core program is
   loaded (7. LP core program).
 - The checks do not change the sleep current that a USB meter can see, even
@@ -1120,6 +1126,9 @@ print(lpcore.read(0x50108978, 12))  # 12 bytes
 lpcore.write(0x5010897c, 15)        # root only
 ```
 
+`lpcore.read(address, 0)` returns empty bytes, including at the end of the
+reserve. Omitting the length or passing `None` reads a 32-bit integer.
+
 From the shell, `/sys/kernel/board/lp_core/memory` is the LP RAM reserve
 from its start (`ram_base` in `state`, 0x50108100):
 
@@ -1238,9 +1247,9 @@ bash linux/release-build.sh --vendor /path/to/output --profile m3-lab
 
 ---
 
-## SHA-256 checksums for v0.6.8
+## SHA-256 checksums for v0.6.9
 
-The [hardware validation record](linux/tests/v0.6.8-hardware-validation-2026-12-15.md)
+The [hardware validation record](linux/tests/v0.6.9-hardware-validation-2026-12-16.md)
 lists the SHA-256 values of the release assets and each partition. Check
 the downloaded file against `SHA256SUMS.txt` before flashing.
 
