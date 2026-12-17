@@ -359,8 +359,7 @@ apply_country() {
 	if [ "$ca" = "$cc" ]; then
 		country_record applied "$cc" "$ca"
 		if [ "${1:-}" = live ]; then
-			rm -f "$TXPW_DONE" "$TXPW_RUN.pre"
-			txpower_apply live "$CFG"
+			txpower_apply country "$CFG"
 		fi
 		return 0
 	fi
@@ -391,8 +390,7 @@ apply_country() {
 	# start() already applies the cap before scanning and after association.
 	# A live country transition can reset it even on the same ifindex.
 	if [ "${1:-}" = live ]; then
-		rm -f "$TXPW_DONE" "$TXPW_RUN.pre"
-		txpower_apply live "$CFG"
+		txpower_apply country "$CFG"
 	fi
 	return 0
 }
@@ -464,8 +462,8 @@ txpower_want() {
 }
 # $1 = "up" when the caller knows the link is up (start(), also for a
 # SoftAP), "pre" before wpa_supplicant starts (quiet, not recorded; auto
-# changes nothing), else only on an authorized station link; $2 =
-# config.txt.
+# changes nothing), "country" on a verified live regulatory update,
+# "live" for a saved power change or reconnect. $2 = config.txt.
 txpower_apply() {
 	tp_file="$TXPW_RUN.pre"
 	if [ "$1" = pre ]; then
@@ -487,11 +485,11 @@ txpower_apply() {
 	[ -f "$TXPW_DONE" ] && read -r _ tl < "$TXPW_DONE" 2>/dev/null
 	[ -f "$tp_file" ] && read -r pl < "$tp_file" 2>/dev/null
 	if [ -z "$TXPW" ]; then
-		# auto: only a cap set earlier this boot needs undoing.
-		[ -n "$tl$pl" ] || return 0
+		# Keep both sources of cap history until the driver accepts auto.
+		[ -n "$tl$pl" ] || [ -f "$TXPW_RUN.auto" ] || return 0
 		: > "$TXPW_RUN.auto"
-		# A pre-scan cap can precede the first completed handshake.
-		if [ -n "$pl" ]; then
+		# A scan or country change can precede association.
+		if [ -n "$pl" ] || [ "$1" = country ]; then
 			to=""
 			read -r to < "$TXPW_NET/operstate" 2>/dev/null
 			[ "$1" = up ] || [ "$to" = up ] || return 0
@@ -499,8 +497,15 @@ txpower_apply() {
 		if iw dev wlan0 set txpower auto 2>/dev/null; then
 			rm -f "$TXPW_DONE" "$tp_file" "$TXPW_RUN.auto"
 			net_note "M3-lab: Wi-Fi TX power back to the C6 default"
+		else
+			net_note "M3-lab: could not restore automatic Wi-Fi TX power; will retry"
 		fi
 		return 0
+	fi
+	# A country change can reset even an unchanged cap on the same link.
+	# Invalidate the success before deferring or trying the new limit.
+	if [ "$1" = country ] && [ -n "$tl" ]; then
+		echo "- $tl" > "$TXPW_DONE" 2>/dev/null || true
 	fi
 	[ ! -e "$TXPW_RUN.auto" ] || rm -f "$TXPW_RUN.auto"
 	to=""
@@ -1315,11 +1320,8 @@ net_dispatch() {
 				[ "$region_changed" = 0 ] || continue
 				# A saved change, or bootsyncd after a reconnection
 				# (#55): set the cap on the live link, no restart.
-				tf=/etc/board/config.txt
-				for f in /tmp/config.txt /boot/config.txt; do
-					[ -f "$f" ] && { tf=$f; break; }
-				done
-				txpower_apply live "$tf" ;;
+				select_cfg
+				txpower_apply live "$CFG" ;;
 			wifi_link)
 				if [ -f /run/.sta-wait ] && sta_authorized; then
 					if proc_running udhcpc; then
