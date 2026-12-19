@@ -649,6 +649,30 @@ sync_time() {
 	ntpd -n -q -p "${srv:-pool.ntp.org}" >/dev/null 2>&1 &
 }
 
+# A station that probes every on-link address can generate hundreds of
+# broadcasts while joining. /27 covers the same .2-.20 lease pool.
+# Keep /24 for existing configs and sites with static addresses above .30.
+ap_subnet() {
+	AP_MASK=255.255.255.0
+	AP_DHCP_CONF=/etc/udhcpd.conf
+	[ -f "$CFG" ] || return 0
+	case "$(conf_get wifi_ap_prefix "$CFG" "$NOSPACE")" in
+		24|"") return 0 ;;
+		27) ;;
+		*) net_note "M3-lab: CONFIG ERROR: wifi_ap_prefix must be 24 or 27, using /24"
+			return 0 ;;
+	esac
+	# respawn reuses this file. Select both masks together, including when
+	# a helper fails to start on a memory-constrained board.
+	if sed 's/^opt subnet .*/opt subnet 255.255.255.224/' "$AP_DHCP_CONF" > /run/udhcpd-27.conf &&
+	   grep -qx 'opt subnet 255\.255\.255\.224' /run/udhcpd-27.conf; then
+		AP_MASK=255.255.255.224
+		AP_DHCP_CONF=/run/udhcpd-27.conf
+	else
+		net_note "M3-lab: cannot prepare SoftAP /27 DHCP configuration, using /24"
+	fi
+}
+
 # udhcpd runs in the foreground under respawn (#29): it comes back
 # if it dies, and -f keeps NOMMU udhcpd from re-execing itself as a daemon.
 UDHCPD_SUP=/run/.es-udhcpd-sup
@@ -993,13 +1017,14 @@ start() {
 					net_status "AP_FAILED" "none" "none" "none" "${AP_SSID:-none}" "ap"
 					return 0
 				fi
+				ap_subnet
 				ap_up=0
 				try=0
 				while [ "$try" -lt 2 ] && [ "$ap_up" -eq 0 ]; do
 					pre_dmesg=$(dmesg | wc -l)
 					ifconfig wlan0 down 2>/dev/null || true
 					iw dev wlan0 set type __ap 2>/dev/null || iw dev wlan0 set type ap 2>/dev/null || true
-					ifconfig wlan0 192.168.4.1 netmask 255.255.255.0 up || true
+					ifconfig wlan0 192.168.4.1 netmask "$AP_MASK" up || true
 					rm -rf /var/run/wpa_supplicant* 2>/dev/null || true
 					apply_channel || true
 					txpower_apply pre "$CFG"
@@ -1020,7 +1045,7 @@ start() {
 					if command -v udhcpd >/dev/null 2>&1; then
 						mkdir -p /tmp /var/lib/misc
 						touch /run/udhcpd.leases
-						respawn -- udhcpd -f -S /etc/udhcpd.conf >/dev/null 2>&1 &
+						respawn -- udhcpd -f -S "$AP_DHCP_CONF" >/dev/null 2>&1 &
 						echo $! > "$UDHCPD_SUP"
 					net_tick 1
 					if dhcp_server_ready; then echo "M3-lab: udhcpd ready on wlan0 (192.168.4.1)"; else echo "M3-lab: udhcpd launch requested but not ready"; fi
@@ -1030,9 +1055,9 @@ start() {
 					echo "M3-lab: SoftAP started (SSID: ${AP_SSID:-m5}, IP: 192.168.4.1)"
 					ssh_restart
 					if dhcp_server_ready; then
-						net_status "AP_ACTIVE" "192.168.4.1" "255.255.255.0" "192.168.4.1" "${AP_SSID:-m5}" "ap"
+						net_status "AP_ACTIVE" "192.168.4.1" "$AP_MASK" "192.168.4.1" "${AP_SSID:-m5}" "ap"
 					else
-						net_status "AP_DHCP_FAILED" "192.168.4.1" "255.255.255.0" "192.168.4.1" "${AP_SSID:-m5}" "ap"
+						net_status "AP_DHCP_FAILED" "192.168.4.1" "$AP_MASK" "192.168.4.1" "${AP_SSID:-m5}" "ap"
 					fi
 				else
 					echo "M3-lab: SoftAP FAILED: $AP_WHY"
@@ -1341,9 +1366,9 @@ net_dispatch() {
 				fi ;;
 			ap_dhcp_status)
 				ap_dhcp_status ;;
-			channel)
-				# A different SoftAP frequency means rebuilding the AP;
-				# in station mode the key is unused.
+			channel|wifi_ap_prefix)
+				# A different SoftAP frequency or subnet requires a restart.
+				# Station mode uses neither key.
 				select_conf
 				if grep -q '^[[:space:]]*mode=2' "$CONF" 2>/dev/null; then
 					full=1

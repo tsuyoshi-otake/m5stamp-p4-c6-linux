@@ -11,6 +11,7 @@ sed -n '
 /^country_readback()/,/^}/p
 /^apply_country()/,/^}/p
 /^sync_time()/,/^}/p
+/^ap_subnet()/,/^}/p
 /^ap_dhcp_status()/,/^}/p
 /^net_dispatch()/,/^}/p' linux/m3-lab/rootfs-overlay/etc/init.d/S40network |
 	sed -E 's@/(boot|etc|tmp|run|sys)/@$d/\1/@g; s@/dev/rtc0@$d/rtc0@g' > "$d/lib"
@@ -105,6 +106,45 @@ if apply_country live; then exit 1; fi
 grep -qx 'state=failed' "$COUNTRY_RESULT"
 test "$(wc -l < "$d/caps")" -eq 2
 
+# One prefix for the AP, its DHCP clients and the recovery status.
+cp linux/m3-lab/rootfs-overlay/etc/udhcpd.conf "$d/etc/udhcpd.conf"
+CFG=$d/boot/config.txt
+check_prefix() {
+	ap_subnet
+	test "$AP_MASK" = "$1"
+	test "$AP_DHCP_CONF" = "$2"
+	grep -Fqx "opt subnet $1" "$AP_DHCP_CONF"
+	# No other DHCP options or lease limits may change.
+	sed '/^opt subnet /d' "$AP_DHCP_CONF" > "$d/actual"
+	cmp "$d/expected" "$d/actual"
+}
+sed '/^opt subnet /d' "$d/etc/udhcpd.conf" > "$d/expected"
+printf '\357\273\277 wifi_ap_prefix = 27 \r\nwifi_ap_prefix=24\n' > "$CFG"
+check_prefix 255.255.255.224 "$d/run/udhcpd-27.conf"
+for key in wifi_ap_prefix=24 wifi_ap_prefix=28 wifi_ap_prefix= ''; do
+	echo "$key" > "$CFG"
+	check_prefix 255.255.255.0 "$d/etc/udhcpd.conf"
+done
+echo wifi_ap_prefix=27 > "$CFG"
+# A failed config generation must not leave mismatched masks or reuse a
+# previous /27 file.
+( sed() { case "$1" in -n) command sed "$@" ;; *) return 1 ;; esac; }
+  ap_subnet
+  test "$AP_MASK" = 255.255.255.0
+  test "$AP_DHCP_CONF" = "$d/etc/udhcpd.conf" )
+rm "$CFG"
+check_prefix 255.255.255.0 "$d/etc/udhcpd.conf"
+
+# Changing only the prefix restarts an AP and leaves a station up.
+select_conf() { CONF=$d/wpa; }
+net_reload_seq() { echo reload >> "$d/reloads"; }
+echo mode=0 > "$d/wpa"
+net_dispatch wifi_ap_prefix
+test ! -e "$d/reloads"
+echo mode=2 > "$d/wpa"
+net_dispatch wifi_ap_prefix
+test "$(cat "$d/reloads")" = reload
+
 printf 'status=AP_DHCP_FAILED\nwifi_mode=ap\nssid=test\n' > "$d/run/status.txt"
 ap=test ready=no
 net_dispatch ap_dhcp_status
@@ -116,4 +156,8 @@ net_dispatch ap_dhcp_status
 echo 'status=CONNECTED' > "$d/run/status.txt"
 net_dispatch ap_dhcp_status
 test "$(cat "$d/status")" = 'AP_ACTIVE 192.168.4.1 255.255.255.0 192.168.4.1 test ap'
+printf 'status=AP_DHCP_FAILED\nwifi_mode=ap\nssid=test\nnetmask=255.255.255.224\n' > "$d/run/status.txt"
+: > "$d/status"
+net_dispatch ap_dhcp_status
+test "$(cat "$d/status")" = 'AP_ACTIVE 192.168.4.1 255.255.255.224 192.168.4.1 test ap'
 echo "PASS: NTP selection, country confirmation and SoftAP DHCP recovery"

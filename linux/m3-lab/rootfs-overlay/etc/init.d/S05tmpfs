@@ -468,11 +468,13 @@ start() {
 			cp -f /etc/board/wpa_supplicant.conf /boot/wpa_supplicant.conf 2>/dev/null || true
 		fi
 		if [ ! -f /boot/config.txt ]; then
-			# /etc/board/default-hostname exists only in the Tab5 overlay; a
-			# Stamp rootfs keeps the Stamp header and stamp-p4 byte-identical.
+			# Keep the Stamp-P4 defaults in sync with post-build.sh.
+			# Only the Tab5 overlay ships /etc/board/default-hostname.
 			def_host=stamp-p4
 			dev_hdr='# Stamp-P4 Boot & Hardware Configuration
-# Device: M5Stamp ESP32-P4 + C6 SDIO (Stamp-P4)'
+# Device: M5Stamp ESP32-P4 + C6 SDIO (Stamp-P4)
+# SoftAP uses .1 through .30. Use 24 for static IPs above .30.
+wifi_ap_prefix=27'
 			if [ -r /etc/board/default-hostname ]; then
 				read -r def_host < /etc/board/default-hostname 2>/dev/null || true
 				def_host=${def_host:-tab5}

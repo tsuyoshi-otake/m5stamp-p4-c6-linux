@@ -112,7 +112,7 @@ key_present() {
 }
 key_known() {
 	case "$1" in
-		hostname|wifi_mode|wifi_ssid|wifi_psk|wifi_pmf|channel|country|\
+		hostname|wifi_mode|wifi_ssid|wifi_psk|wifi_pmf|wifi_ap_prefix|channel|country|\
 		wifi_txpower|ntp_server|debug|sdio_mhz|ssh_password_auth|watchdog|deepsleep|\
 		auto_reboot|autorun|autorun_restart|lp_core|lp_program|lp_period|\
 		ext5v_en|ext_ant_en|charger|brightness|text_color|camera|password|\
@@ -303,6 +303,7 @@ do_get() { # -> DG_VAL, prints value
 						}
 					done < "$EFF"
 				fi ;;
+			wifi_ap_prefix) v=24 ;;
 			wifi_txpower) default_txpower ;;
 		esac
 	fi
@@ -339,7 +340,7 @@ do_list() {
 	_items=$NL
 	list_read config.txt
 	list_read credentials.txt
-	for k in hostname wifi_mode wifi_ssid wifi_psk wifi_pmf channel \
+	for k in hostname wifi_mode wifi_ssid wifi_psk wifi_pmf wifi_ap_prefix channel \
 		country wifi_txpower ntp_server debug sdio_mhz ssh_password_auth watchdog \
 		deepsleep auto_reboot autorun autorun_restart \
 		lp_core lp_program lp_period ext5v_en ext_ant_en charger \
@@ -368,6 +369,7 @@ do_list() {
 				else
 					[ -z "$v" ] && [ "$k" = wifi_ssid ] &&
 						{ wpa_ssid 2>/dev/null; v=$ESSID; }
+					[ -z "$v" ] && [ "$k" = wifi_ap_prefix ] && v=24
 					[ -z "$v" ] && [ "$k" = wifi_txpower ] && default_txpower
 					echo "$k = ${v:-(unset)}"
 				fi ;;
@@ -1290,11 +1292,17 @@ menu_wifi() {
 		item 3 passphrase
 		item 4 "channel (SoftAP)"
 		item 5 "PMF on/off"
+		item 6 "SoftAP IPv4 prefix (24 or 27)"
 		item 0 back
 		menu_pick || return
 		case "$REPLY" in
-			1)
-				if is_ssh; then
+			1|6)
+				wifi_item=$REPLY
+				if [ "$wifi_item" = 6 ]; then
+					say "  Changing this restarts the SoftAP."
+					say "  /27 allows only .1 through .30."
+				fi
+				if is_ssh && { [ "$wifi_item" = 1 ] || [ "$mode" = ap ]; }; then
 					say "  You are on SSH: a Wi-Fi change cuts"
 					say "  this session."
 					if tconfirm "go on?"; then
@@ -1304,7 +1312,11 @@ menu_wifi() {
 						[ "$REPLY" = yes ] || continue
 					fi
 				fi
-				menu_choose wifi_mode "ap sta" "Wi-Fi mode" ;;
+				if [ "$wifi_item" = 1 ]; then
+					menu_choose wifi_mode "ap sta" "Wi-Fi mode"
+				else
+					menu_choose wifi_ap_prefix "24 27" "AP prefix (/27 ends at .30)"
+				fi ;;
 			2) menu_set wifi_ssid ;;
 			3) menu_secret wifi_psk ;;
 			4)

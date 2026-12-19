@@ -260,12 +260,13 @@ make_boot_template() {
 	[ -f "${wpa}" ] || { echo "M3-lab: ${wpa} missing" >&2; exit 1; }
 	mkfs=$(command -v mkfs.vfat || command -v mkfs.fat || echo /sbin/mkfs.vfat)
 	stage=$(mktemp -d)
-	# The Tab5 overlay ships etc/board/default-hostname; its presence marks a
-	# Tab5 build.  Stamp overlays do not ship it, so their config.txt stays
-	# byte-identical.
+	# Only the Tab5 overlay ships etc/board/default-hostname.
+	# Keep the Stamp-P4 defaults in sync with the S05tmpfs fallback.
 	def_host=stamp-p4
 	dev_hdr='# Stamp-P4 Boot & Hardware Configuration
-# Device: M5Stamp ESP32-P4 + C6 SDIO (Stamp-P4)'
+# Device: M5Stamp ESP32-P4 + C6 SDIO (Stamp-P4)
+# SoftAP uses .1 through .30. Use 24 for static IPs above .30.
+wifi_ap_prefix=27'
 	if [ -r "${TARGET_DIR}/etc/board/default-hostname" ]; then
 		read -r def_host < "${TARGET_DIR}/etc/board/default-hostname" || true
 		def_host=${def_host:-tab5}

@@ -177,6 +177,20 @@ echo "$out" | grep -qx 'hostname = (unset)' &&
 cp "$tmp/list-config.save" "$tmp/pub/config.txt"
 cp "$tmp/list-credentials.save" "$tmp/pub/credentials.txt"
 
+# SoftAP subnet selection and the legacy default.  Existing images
+# without a key remain /24; newly generated Stamp-P4 configs select /27.
+[ "$(sh "$tool" get wifi_ap_prefix)" = 24 ] &&
+	sh "$tool" list | grep -qx 'wifi_ap_prefix = 24' &&
+	ok "old configurations keep /24" || bad "wrong default prefix"
+for prefix in 27 24 ""; do
+	start_saver
+	out=$(sh "$tool" set wifi_ap_prefix "$prefix" 2>&1); rc=$?
+	stop_saver
+	got=$(imgfile config.txt | sed -n 's/^wifi_ap_prefix=//p')
+	[ "$rc" -eq 0 ] && [ "$got" = "$prefix" ] &&
+		ok "SoftAP prefix saved ($prefix)" || bad "SoftAP prefix rc=$rc: $out"
+done
+
 # 2. set: only the key's line changes; comments and other keys stay
 #    byte-identical.
 start_saver
@@ -201,7 +215,7 @@ out=$(imgfile config.txt | sed -n 's/^hostname=\(.*\)$/\1/p')
 
 # 3. validation: rejected values leave the drive untouched.
 before=$(md5sum "$img" | cut -d' ' -f1)
-for kv in "hostname -bad-" "wifi_psk short" "channel 99" "wifi_mode zz" \
+for kv in "hostname -bad-" "wifi_psk short" "channel 99" "wifi_mode zz" "wifi_ap_prefix 26" "wifi_ap_prefix bad" \
 	"country USA" "sdio_mhz 7" "ssh_password_auth maybe" \
 	"wifi_txpower 21" "wifi_txpower 7" "wifi_txpower abc"; do
 	set -- $kv

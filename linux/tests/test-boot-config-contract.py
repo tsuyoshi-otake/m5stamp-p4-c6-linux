@@ -218,6 +218,20 @@ def main() -> None:
     assert "kill -HUP \"$p\"" in network
     assert "sig_if_running udhcpc USR2" in network
     assert "sig_if_running udhcpc USR1" in network
+    # New Stamp-P4 config templates choose /27.  The optional
+    # other-board header keeps its own defaults.
+    for template in (s05, post_build):
+        stamp_header = template.split("dev_hdr='# Stamp-P4 Boot", 1)[1].split("'", 1)[0]
+        assert "wifi_ap_prefix=27" in stamp_header.splitlines()
+        assert template.count("\nwifi_ap_prefix=27") == 1
+    # Apply the selected prefix to the interface, DHCP and both status
+    # paths.  The shell test exercises selection and recovery.
+    ap = network.split("\nstart() {", 1)[1].split("# STA / managed", 1)[0]
+    assert ap.index("ap_subnet\n") < ap.index(
+        'ifconfig wlan0 192.168.4.1 netmask "$AP_MASK" up'
+    ) < ap.index('respawn -- udhcpd -f -S "$AP_DHCP_CONF"')
+    for status in ("AP_ACTIVE", "AP_DHCP_FAILED"):
+        assert f'net_status "{status}" "192.168.4.1" "$AP_MASK"' in ap
     # A boot on a wrong PSK never started udhcpc: the HUP path that fixes the
     # PSK must start DHCP itself, not just signal a client that is not there.
     assert "if proc_running udhcpc; then" in network

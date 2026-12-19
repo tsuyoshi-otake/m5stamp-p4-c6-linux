@@ -29,6 +29,9 @@ validate() { # $1 key, $2 value
 					bad "hostname is letters, digits and dashes (no edge dashes)" ;;
 				*) return 0 ;;
 			esac ;;
+		wifi_ap_prefix)
+			case "$v" in 24|27) return 0 ;; esac
+			bad "wifi_ap_prefix is 24 or 27" ;;
 		wifi_mode)
 			case "$v" in ap|sta) return 0 ;; esac
 			bad "wifi_mode is ap or sta" ;;

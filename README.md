@@ -559,6 +559,10 @@ wifi_psk=YOUR_WIFI_PASSWORD
 
 The board then joins that network as a station (leave `wifi_psk` out for an open network). With `wifi_mode=ap` the same two lines define the SoftAP instead (`channel=` picks the channel). When set, these lines take precedence over `wpa_supplicant.conf`. Invalid values (PSK not 8-63 characters, SSID over 32 bytes, `"` or `\` in either) are reported on the serial console as `M3-lab: CONFIG ERROR: ...` and the board keeps using `wpa_supplicant.conf`.
 
+New Stamp-P4 configurations generated after v0.6.10 use `wifi_ap_prefix=27` for the SoftAP. A smaller subnet can reduce the ARP traffic from a PC that probes every local address when it joins. The gateway and DNS stay at `192.168.4.1` and DHCP still offers `.2` through `.20`. For static clients on `/27`, use `255.255.255.224` and a unique address from `.21` through `.30`. Address `.31` is the broadcast address.
+
+Existing configurations without the key keep `/24` (`255.255.255.0`). To switch, run `m5-config set wifi_ap_prefix 27` on the serial console or choose **SoftAP IPv4 prefix** in the Wi-Fi menu. Changing the prefix restarts a running SoftAP and disconnects SSH. Reconnect clients to renew their leases. Use `m5-config set wifi_ap_prefix 24` if you need the wider subnet. Station mode ignores this setting. The [two-client measurements](docs/benchmarks/2026-12-19-stamp-softap-prefix/README.md) show the reduction in ARP requests and the isolated ping losses that remained.
+
 `wifi_pmf=1` adds optional protected management frames (802.11w, `ieee80211w=1` with `WPA-PSK WPA-PSK-SHA256`) to the generated config, for both station and SoftAP. Peers without PMF still connect. In station mode it was tested with the v0.2.2 image (the board joined, got an address and set the clock from NTP); a client negotiating PMF with the SoftAP has not been tested. If the board stops joining, remove the line.
 
 `sdio_mhz=40` (or 1, 2, 5, 10, 20) sets the SDIO clock to the C6 from the next boot; see [SDIO clock](#c6-firmware-security-features--regulatory-notes). Other values are ignored with `M3-lab: ignoring sdio_mhz=...` on the console.

@@ -63,6 +63,12 @@ printf 'hostname=stamp-p4\nwifi_ssid=Net\nwifi_psk=secret123\nssh_password_auth=
 printf 'hostname=stamp-p4\nwifi_ssid=Net\nwifi_psk=secret123\nssh_password_auth=no\nautorun=main.py\nwifi_mode=ap\n' > "$work/new.txt"
 check "added wifi_mode" " wifi_mode"
 
+echo wifi_ap_prefix=24 > "$work/old.txt"
+echo wifi_ap_prefix=27 > "$work/new.txt"
+check "SoftAP prefix" " wifi_ap_prefix"
+: > "$work/new.txt"
+check "remove SoftAP prefix" " wifi_ap_prefix"
+
 printf 'hostname=first\nhostname=second\nwifi_ssid=Net\n' > "$work/old.txt"
 printf 'hostname=first\nwifi_ssid=Net\n' > "$work/new.txt"
 check "duplicate key, first wins" ""
