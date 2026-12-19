@@ -126,7 +126,9 @@ Every board gets its own credentials on first boot; no SSID or password is share
 
 ## Memory use and pipeline performance
 
-The [current release](https://github.com/tsuyoshi-otake/m5stamp-p4-c6-linux/releases/tag/v0.6.10) is **v0.6.10**. Saving a country change and `wifi_txpower=auto` together now releases the previous power limit. If the driver rejects the request, the network service remembers to retry. A numeric limit is checked again after a country change, even on the same interface. Removing both keys restores automatic power control when there is no other limit.
+The [current release](https://github.com/tsuyoshi-otake/m5stamp-p4-c6-linux/releases/tag/v0.6.11) is **v0.6.11**. New Stamp-P4 configurations use a /27 SoftAP subnet to reduce ARP traffic when a joining PC probes every local address. Existing configurations without `wifi_ap_prefix` keep /24. See the [two-client measurements](docs/benchmarks/2026-12-19-stamp-softap-prefix/README.md) for the observed reduction and the isolated ping losses that remained.
+
+Saving a country change and `wifi_txpower=auto` together now releases the previous power limit. If the driver rejects the request, the network service remembers to retry. A numeric limit is checked again after a country change, even on the same interface. Removing both keys restores automatic power control when there is no other limit.
 
 Deep Sleep cancels a request if any specified temperature limit cannot be monitored. Once Linux accepts a request it blocks further sleep requests and LP program or memory writes until the reboot handoff. If the handoff takes 60 seconds, the request expires.
 
@@ -134,7 +136,7 @@ Times with leading zeroes are decimal. For example, `08s` means eight seconds. B
 
 The Stamp-P4 wake mask remains `0xfdff`. Run `deepsleep --help` to see the pins allowed by the running kernel.
 
-See the [hardware checks](linux/tests/v0.6.10-hardware-validation-2026-12-17.md) and the [previous network measurements](docs/benchmarks/2026-12-15-network-recovery/README.md). The [transfer investigation](https://github.com/tsuyoshi-otake/m5stamp-p4-c6-linux/issues/102) is tracked separately.
+See the [hardware checks](linux/tests/v0.6.11-hardware-validation-2026-12-19.md) and the [previous network measurements](docs/benchmarks/2026-12-15-network-recovery/README.md). The [transfer investigation](https://github.com/tsuyoshi-otake/m5stamp-p4-c6-linux/issues/102) is tracked separately.
 
 With network monitoring enabled, `bootsyncd` used **144 KiB** of the process pool in a 30-minute on-board test, down from 896 KiB (752 KiB saved, about 84%). The idle loop runs in C. A shell handles each drive import and exits afterward. `m5-config` loads the editor, device menus and touch keyboard only when needed. Existing commands and settings are unchanged.
 
@@ -156,10 +158,10 @@ Stamp-P4 retains the standard SLUB configuration and existing memory settings. W
 
 ### 1. Download Release Package
 
-**v0.6.10** fixes Wi-Fi power limits when you change or remove the country setting.
+**v0.6.11** adds a choice of /24 or /27 in the SoftAP settings. The partition updater keeps the existing configuration.
 When `m5-config` requests access, safely eject the drive on the PC within
 30 seconds. The board imports the final PC changes before editing the image.
-See the [hardware validation record](linux/tests/v0.6.10-hardware-validation-2026-12-17.md).
+See the [hardware validation record](linux/tests/v0.6.11-hardware-validation-2026-12-19.md).
 
 <!-- 55b keep -->
 > **v0.6.1** is v0.6.0 with the `wifi_txpower` setting ([Tab5 #55](https://github.com/tsuyoshi-otake/m5stack-tab5-linux/issues/55), see "Wi-Fi Configuration"):
@@ -372,8 +374,8 @@ See the [hardware validation record](linux/tests/v0.6.10-hardware-validation-202
 > the GPL corresponding source (`*-legal-info.tar.gz`, #31).
 
 Download either the monolithic 16MB raw flash image or the partition zip package from the [Releases](https://github.com/tsuyoshi-otake/m5stamp-p4-c6-linux/releases) page:
-- **`m5stamp-p4-c6-linux-smp-v0.6.10-16mb.bin.gz`**: Full 16 MiB image for installation or recovery. **Overwrites existing settings.**
-- **`m5stamp-p4-c6-linux-smp-v0.6.10.zip`**: Individual partition binaries with automated PowerShell flash script.
+- **`m5stamp-p4-c6-linux-smp-v0.6.11-16mb.bin.gz`**: Full 16 MiB image for installation or recovery. **Overwrites existing settings.**
+- **`m5stamp-p4-c6-linux-smp-v0.6.11.zip`**: Individual partition binaries with automated PowerShell flash script.
 
 ### 2. Flash using `esptool.py`
 
@@ -414,8 +416,8 @@ and the expected C6 version before reinstalling Linux.
 
 #### Option A — overwrite all 16 MiB, including existing settings
 ```bash
-gzip -d m5stamp-p4-c6-linux-smp-v0.6.10-16mb.bin.gz
-esptool.py --chip esp32p4 --port COM10 --baud 460800 write_flash 0x0 m5stamp-p4-c6-linux-smp-v0.6.10-16mb.bin
+gzip -d m5stamp-p4-c6-linux-smp-v0.6.11-16mb.bin.gz
+esptool.py --chip esp32p4 --port COM10 --baud 460800 write_flash 0x0 m5stamp-p4-c6-linux-smp-v0.6.11-16mb.bin
 ```
 
 #### Option B — recommended for updates that keep settings
@@ -559,7 +561,7 @@ wifi_psk=YOUR_WIFI_PASSWORD
 
 The board then joins that network as a station (leave `wifi_psk` out for an open network). With `wifi_mode=ap` the same two lines define the SoftAP instead (`channel=` picks the channel). When set, these lines take precedence over `wpa_supplicant.conf`. Invalid values (PSK not 8-63 characters, SSID over 32 bytes, `"` or `\` in either) are reported on the serial console as `M3-lab: CONFIG ERROR: ...` and the board keeps using `wpa_supplicant.conf`.
 
-New Stamp-P4 configurations generated after v0.6.10 use `wifi_ap_prefix=27` for the SoftAP. A smaller subnet can reduce the ARP traffic from a PC that probes every local address when it joins. The gateway and DNS stay at `192.168.4.1` and DHCP still offers `.2` through `.20`. For static clients on `/27`, use `255.255.255.224` and a unique address from `.21` through `.30`. Address `.31` is the broadcast address.
+New Stamp-P4 configurations from v0.6.11 onward use `wifi_ap_prefix=27` for the SoftAP. A smaller subnet can reduce the ARP traffic from a PC that probes every local address when it joins. The gateway and DNS stay at `192.168.4.1` and DHCP still offers `.2` through `.20`. For static clients on `/27`, use `255.255.255.224` and a unique address from `.21` through `.30`. Address `.31` is the broadcast address.
 
 Existing configurations without the key keep `/24` (`255.255.255.0`). To switch, run `m5-config set wifi_ap_prefix 27` on the serial console or choose **SoftAP IPv4 prefix** in the Wi-Fi menu. Changing the prefix restarts a running SoftAP and disconnects SSH. Reconnect clients to renew their leases. Use `m5-config set wifi_ap_prefix 24` if you need the wider subnet. Station mode ignores this setting. The [two-client measurements](docs/benchmarks/2026-12-19-stamp-softap-prefix/README.md) show the reduction in ARP requests and the isolated ping losses that remained.
 
@@ -1253,9 +1255,9 @@ bash linux/release-build.sh --vendor /path/to/output --profile m3-lab
 
 ---
 
-## SHA-256 checksums for v0.6.10
+## SHA-256 checksums for v0.6.11
 
-The [hardware validation record](linux/tests/v0.6.10-hardware-validation-2026-12-17.md)
+The [hardware validation record](linux/tests/v0.6.11-hardware-validation-2026-12-19.md)
 lists the SHA-256 values of the release assets and each partition. Check
 the downloaded file against `SHA256SUMS.txt` before flashing.
 
