@@ -10,13 +10,13 @@ def test(board):
     with tempfile.TemporaryDirectory() as root:
         logs = Path(root)
         result = subprocess.run(
-            [sys.executable, "tools/p4linux.py", board, "--mode", "hosted",
-             "--cache", root, "--logs", root, "--timeout", "155"], timeout=500)
+            [sys.executable, "tools/p4linux.py", board, "--mode", "sdio",
+             "--cache", root, "--logs", root, "--timeout", "300"], timeout=800)
         if result.returncode:
             for path in sorted(logs.glob("*.log")):
                 print(path.name)
                 for line in path.read_text().splitlines():
-                    if any(s in line.lower() for s in ("sdio", "mmc", "wlan0", "esp_hosted",
+                    if any(s in line.lower() for s in ("sdio", "mmc", "wlan0", "bridge cmd53", "esp_hosted",
                             "esp32_", "firmware version", "c6 ", "fw_main", "fw_cmd",
                             "error", "fail", "panic", "linux version", "~ #")):
                         print(line[:300])

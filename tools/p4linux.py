@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""ESP32-P4 Linux smoke tests for M5Stamp and Tab5. Linux x86_64, Python 3.9+, curl."""
+"""ESP32-P4 Linux smoke tests for M5Stamp and Tab5. Linux x86_64, Python 3.9+, curl, Node 24 for SDIO."""
 import argparse
 import gzip
 import hashlib
 from pathlib import Path
 import platform
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -14,6 +15,10 @@ import tempfile
 import time
 
 ASSETS = {
+    "wasm": (
+        "https://github.com/espressif/esp-emulator/releases/download/v1.7.0/esp-emu-1.7.0-wasm.tar.gz",
+        "de48ea776db8b91761fbb6391e6da060d19b20170d7da05eba759cfac81702b1",
+    ),
     "c6": (
         "https://github.com/espressif/esp-hosted/releases/download/release/ng-1.0.6/release.ng-1.0.6.tgz",
         "224e326d0f8c7450a834900db0d3ff078ce1801af855daea126a3d240ca8bf5c",
@@ -61,14 +66,13 @@ def asset(key, cache):
     target = cache / url.rsplit("/", 1)[1]
     if not target.is_file():
         print("Downloading", target.name, flush=True)
-        with tempfile.NamedTemporaryFile(dir=cache) as tmp:
+        with tempfile.TemporaryDirectory(dir=cache) as tmpdir:
+            tmp = Path(tmpdir) / "asset"
             subprocess.run(["curl", "-q", "--fail", "--silent", "--show-error",
                             "--location", "--proto", "=https", "--retry", "2",
-                            "--max-time", "180", url], stdout=tmp, check=True)
-            tmp.seek(0)
-            data = tmp.read()
-            verify(data, sha)
-            target.write_bytes(data)
+                            "--max-time", "180", "-o", str(tmp), url], check=True)
+            verify(tmp.read_bytes(), sha)
+            tmp.replace(target)
     verify(target.read_bytes(), sha)
     return target
 
@@ -84,6 +88,8 @@ def uart_image(raw):
     start = 0xf10000
     size = 0x10000
     tree = bytearray(raw[start:start+size])
+    if len(tree) != size:
+        raise ValueError("Truncated device tree partition")
     h = list(struct.unpack_from(">10I", tree))
     i = tree.index(b"earlycon=")
     token, n, name = struct.unpack_from(">III", tree, i-12)
@@ -111,7 +117,7 @@ def clean(text):
     # Stock first boot reports generated credentials on the console. Never log these.
     lines = text.replace("\r", "").split("\n")
     return "\n".join("[credentials redacted]" if re.search(
-        r"credentials|psk=|password=|ssid=|passphrase=", line, re.I) else line for line in lines)
+        r"credential|pass(word|phrase|wd)|(?:ssid|psk)\s*[:=]|secret|private key", line, re.I) else line for line in lines)
 
 C6_READY = "FW_SDIO_SLAVE: Using SDIO interface"
 NETWORK = "M3-lab: wlan0 appeared"
@@ -136,39 +142,36 @@ def c6_flash(cache):
 def check_output(board, mode, log):
     if mode == "c6":
         expected = ["network_adapter", "NG-1.0.6.0.1", C6_READY]
-    elif mode in ("stock", "hosted"):
+    elif mode in ("stock", "sdio", "hosted"):
         expected = ["Linux version ", "Machine model: " + MODELS[board],
                     "ES_OVERLAY COMPLETE", "ES_BOOT_FAT OK:", "~ # "]
-        if mode == "hosted":
-            expected += ["ES_SDIO_LOAD_OK", NETWORK]
+        if mode in ("sdio", "hosted"):
+            expected += [C6_READY, "NG-1.0.6.0.1", "FW_MAIN: Start Data Path",
+                         "FW_MAIN: INIT Interface command", "ES_SDIO_LOAD_OK",
+                         "mmc0: new SDIO card" if board == "stamp" else "mmc1: new SDIO card",
+                         "C6 reset GPIO42 released" if board == "stamp" else "C6 reset GPIO15 released"]
+            if board == "tab5":
+                expected.append("C6 rail on")
+            if mode == "hosted":
+                expected.append(NETWORK)
     else:
         expected = ["UART_READY", "Linux (none) ", " SMP ", "riscv32 GNU/Linux",
                     "\n0-1\n", "uid=0(root)", "\ntmp_riscv32\n", "\nmicropython 39483"]
     errors = [test for test in expected if test not in log]
+    if mode in ("sdio", "hosted"):
+        for direction in ("read", "write"):
+            if not re.search(rf"^BRIDGE CMD53 .* fn=1 dir={direction} .* ack=1 length=[1-9]\d* nonzero=1$", log, re.M):
+                errors.append("CMD53 "+direction)
+        if not re.search(r"^BRIDGE CMD52 count=\d+ ack=1$", log, re.M):
+            errors.append("CMD52")
+        if not re.search(r"^P4 ~ # ", log, re.M):
+            errors.append("Linux shell prompt")
     if PANIC.search(log):
         errors.append("guest failure")
-    if mode == "hosted" and "wlan0 did not appear" in log:
-        errors.append("wlan0 missing")
+    if mode == "hosted" and any(x in log for x in (
+            "wlan0 did not appear", "network interface init failed", "Command[0x1] timed out")):
+        errors.append("network initialization failed")
     return errors
-
-
-def configure_hosted(board, sock):
-    gpio = {"stamp": "42", "tab5": "15"}[board]
-    flags = ["--hosted", "bridge:host:" + str(sock), "--hosted-reset-gpio", gpio]
-    if board == "tab5":
-        flags += ["--i2c-dev", "0:0x43", "--i2c-dev", "0:0x44"]
-    return flags
-
-
-def start_peer(wd, args, out):
-    sock = wd / "sdio.sock"
-    sock.unlink(missing_ok=True)
-    flags = ["--hosted", "bridge:slave:" + str(sock)]
-    if args.c6_elf:
-        flags += ["--elf", str(args.c6_elf.resolve(strict=True))]
-    cmd = COMMON + ["--chip", "esp32c6", "--firmware", "c6.bin"] + flags
-    return subprocess.Popen(cmd, cwd=wd, stdin=subprocess.DEVNULL,
-                            stdout=out, stderr=subprocess.STDOUT)
 
 
 def save(path, data):
@@ -180,60 +183,59 @@ def save(path, data):
 def capture(cmd, wd, timeout):
     try:
         p = subprocess.run(cmd, cwd=wd, stdin=subprocess.DEVNULL, capture_output=True,
-                           timeout=timeout+15)
+                           timeout=timeout+5)
         return p.returncode, p.stdout, p.stderr
     except subprocess.TimeoutExpired as e:
         return 124, e.stdout or b"", e.stderr or b""
 
 
-def pair(cmd, wd, args, name):
-    peer_log = args.logs / (name+"-c6.log")
-    rc, data, stderr = 1, b"", b""
-    with tempfile.TemporaryFile() as out:
-        peer = start_peer(wd, args, out)
-        try:
-            sock = wd / "sdio.sock"
-            until = time.monotonic()+15
-            while not sock.is_socket() and peer.poll() is None and time.monotonic() < until:
-                time.sleep(0.05)
-            if sock.is_socket():
-                time.sleep(2)
-                if peer.poll() is None:
-                    rc, data, stderr = capture(cmd, wd, args.timeout)
-            if peer.poll() not in (0, None):
-                rc = 1
-        finally:
-            if peer.poll() is None:
-                peer.terminate()
-                try:
-                    peer.wait(timeout=3)
-                except subprocess.TimeoutExpired:
-                    peer.kill()
-                    peer.wait()
-            out.seek(0)
-            slave = save(peer_log, out.read())
-    errors = check_output("", "c6", slave)
-    if errors:
-        print("C6 missing", errors, peer_log, slave[-450:])
-        rc = 1
-    return rc, data, stderr
+def prepare_wasm(wd, args):
+    """Copy just the official runtime and the local board model into a private directory."""
+    members = ["cosim.js", "sdio-bridge.js", "vendor/esp_cosim_pb.js", "package.json",
+               "pkg/package.json", "pkg/esp_emu.js", "pkg/esp_emu_bg.wasm"]
+    with tarfile.open(asset("wasm", args.cache), "r:gz") as tar:
+        for name in members:
+            target = wd / "www" / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            member = tar.getmember("esp-emu-1.7.0-wasm/www/" + name)
+            if not member.isfile():
+                raise ValueError("Not a regular WASM member")
+            target.write_bytes(tar.extractfile(member).read())
+    shutil.copyfile(Path(__file__).with_name("p4-sdio.mjs"), wd/"p4-sdio.mjs")
+    if args.c6_elf:
+        shutil.copyfile(args.c6_elf, wd/"c6.elf")
+
+
+def verbose_boot(raw):
+    """Expose the card enumeration line without touching kernel, rootfs or init."""
+    start = 0xf10000
+    dtb = raw[start:start+0x10000]
+    if dtb[:4] != bytes.fromhex("d00dfeed") or b"init=/sbin/init" not in dtb:
+        raise ValueError("Expected the release DTB layout")
+    i = dtb.index(b"earlycon=")
+    end = dtb.index(b"\0", i)
+    args = dtb[i:end].replace(b"loglevel=4", b"loglevel=7", 1)
+    return raw[:start+i] + args + raw[start+end:]
 
 
 def run(board, mode, wd, raw, args):
-    if mode == "c6":
+    paired = mode in ("sdio", "hosted")
+    if paired:
+        (wd/"p4.bin").write_bytes(verbose_boot(raw))
+        cmd = ["node", "p4-sdio.mjs", board]
+        name = board+"-"+mode
+    elif mode == "c6":
         cmd = COMMON + ["--chip", "esp32c6", "--firmware", "c6.bin"]
         if args.c6_elf:
             cmd += ["--elf", str(args.c6_elf.resolve(strict=True))]
         marker = C6_READY
         name = "c6"
     else:
-        stock = mode in ("stock", "hosted")
+        stock = mode == "stock"
         (wd/"p4.bin").write_bytes(raw if stock else uart_image(raw))
         cmd = COMMON + ["--chip", "esp32p4", "--firmware", "p4.bin",
                         "--rom", "rev0.elf", "--efuse", "rev1.3.efuse",
                         "--psram-size", "32M", "--console", "usb-jtag" if stock else "uart0"]
-        if mode == "hosted":
-            cmd += configure_hosted(board, wd/"sdio.sock")
         if mode == "shell":
             print("Temporary UART0 shell. Close the terminal to stop.", flush=True)
             try:
@@ -245,18 +247,18 @@ def run(board, mode, wd, raw, args):
                 cmd += ["--inject-on", trigger, "--inject", command + r"\n"]
         marker = "~ # " if stock else "micropython 39483"
         name = board+"-"+mode
-    cmd += ["--exit-on", marker, "--timeout", str(args.timeout)+"s"]
+    if not paired:
+        cmd += ["--exit-on", marker, "--timeout", str(args.timeout)+"s"]
     print(name, "starting", flush=True)
     start = time.monotonic()
-    if mode == "hosted":
-        rc, data, err = pair(cmd, wd, args, name)
-    else:
-        rc, data, err = capture(cmd, wd, args.timeout)
+    rc, data, err = capture(cmd, wd, args.timeout)
     path = args.logs / (name+".log")
     log = save(path, data)
     missing = check_output(board, mode, log)
     ok = rc == 0 and not missing
-    if mode == "hosted":
+    if paired:
+        if "wlan0 did not appear" in log or "network interface init failed" in log:
+            print("Network initialization failed. SDIO traffic alone does not validate Wi-Fi.")
         for label, token in (("card", "new SDIO card"), ("wlan0", NETWORK),
                              ("AP", "M3-lab: SoftAP started"), ("DHCP", "M3-lab: udhcpd ready on wlan0")):
             print(label, "observed" if token in log else "unconfirmed")
@@ -269,8 +271,8 @@ def run(board, mode, wd, raw, args):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("board", choices=["stamp", "tab5", "both"], default="both", nargs="?")
-    p.add_argument("--mode", choices=["all","stock","check","shell","c6","hosted"], default="all",
-                   help="all runs stock and check. c6 tests the slave alone. hosted requires wlan0.")
+    p.add_argument("--mode", choices=["all","stock","check","shell","c6","sdio","hosted"], default="all",
+                   help="all runs stock and check. c6 tests the slave, sdio tests the two-way handshake, hosted also requires wlan0.")
     p.add_argument("--timeout", type=int, default=240, help="seconds per automated test")
     p.add_argument("--cache", type=Path, default=Path.home()/".cache"/"p4linux-emu")
     p.add_argument("--logs", type=Path, default=Path("p4-results"))
@@ -284,10 +286,13 @@ def main():
         p.error("Select stamp or tab5 for --mode shell or --image.")
     if args.image and args.mode == "c6":
         p.error("--mode c6 uses only the C6.")
-    if (args.c6_image or args.c6_elf) and args.mode not in ("hosted","c6"):
-        p.error("Use --mode hosted or c6 with C6 files.")
+    if (args.c6_image or args.c6_elf) and args.mode not in ("sdio","hosted","c6"):
+        p.error("Use --mode sdio, hosted or c6 with C6 files.")
     if args.c6_elf and not args.c6_image:
         p.error("Provide the matching --c6-image.")
+    paired = args.mode in ("sdio", "hosted")
+    if paired and not shutil.which("node"):
+        p.error("Paired emulation requires Node.js (tested on 24).")
     if args.timeout < 1:
         p.error("Use a positive timeout.")
     args.cache.mkdir(parents=True, exist_ok=True)
@@ -295,10 +300,13 @@ def main():
     passed = True
     with tempfile.TemporaryDirectory(prefix="p4linux-") as tmp:
         wd = Path(tmp)
-        unpack(asset("emu", args.cache), "esp-emu-1.7.0-x86_64-unknown-linux-gnu/esp-emu", wd/"esp-emu")
-        (wd/"esp-emu").chmod(0o700)
+        if paired:
+            prepare_wasm(wd, args)
+        else:
+            unpack(asset("emu", args.cache), "esp-emu-1.7.0-x86_64-unknown-linux-gnu/esp-emu", wd/"esp-emu")
+            (wd/"esp-emu").chmod(0o700)
         (wd/"settings.json").write_text('{"autoupdate":false}\n')
-        if args.mode in ("hosted","c6"):
+        if args.mode in ("sdio","hosted","c6"):
             c6 = args.c6_image.read_bytes() if args.c6_image else c6_flash(args.cache)
             print("C6 SHA-256", hashlib.sha256(c6).hexdigest())
             (wd/"c6.bin").write_bytes(c6)
