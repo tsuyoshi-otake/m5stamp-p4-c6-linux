@@ -126,6 +126,32 @@ Every board gets its own credentials on first boot; no SSID or password is share
 
 ## Memory use and pipeline performance
 
+### v0.6.12 candidate for hardware testing
+
+The [candidate build](https://github.com/tsuyoshi-otake/m5stamp-p4-c6-linux/actions/runs/53193743222) runs a dedicated C program for each of
+`init`, `inetd`, `syslogd`, `udhcpc` and `udhcpd`. The default IPv4 lease
+handler also runs in C. **Hardware validation is pending.** For an existing
+Stamp-P4 installation, use the partition ZIP inside `release-assets` and
+follow the [board checklist](docs/v0.6.12-hardware-checklist.md). The full 16 MiB image overwrites settings.
+
+| ESP32-P4 emulator measurement | Previous build | Native services |
+| --- | ---: | ---: |
+| Idle process pool, consoles waiting, no `wlan0` | 528 KiB | **176 KiB** |
+| `init` + `inetd` + `syslogd`, included above | 428 KiB | 76 KiB |
+| Station DHCP client, bound | 192 KiB | 32 KiB |
+| SoftAP DHCP server, listening | 168 KiB | 28 KiB |
+| Applying an IPv4 lease, sampled extra memory | 984 KiB | 132 KiB |
+| Applying an IPv4 lease, median CPU time | 26.996 ms | 1.727 ms |
+
+The baseline already had the [C network startup](linux/tests/network-native-2027-01-02.md)
+and separate BusyBox service binaries. Idle memory fell by **352 KiB**.
+The three always-on services accumulated zero CPU time in all six 50-second
+idle windows. DHCP roles were measured separately on loopback, outside
+the idle test. BusyBox still supplies the shell, one-shot time sync and
+maintenance commands. See [all measurements and limitations](linux/tests/services-2027-01-02.md).
+
+### v0.6.11 on hardware
+
 The [current release](https://github.com/tsuyoshi-otake/m5stamp-p4-c6-linux/releases/tag/v0.6.11) is **v0.6.11**. New Stamp-P4 configurations use a /27 SoftAP subnet to reduce ARP traffic when a joining PC probes every local address. Existing configurations without `wifi_ap_prefix` keep /24. See the [two-client measurements](docs/benchmarks/2026-12-19-stamp-softap-prefix/README.md) for the observed reduction and the isolated ping losses that remained.
 
 Saving a country change and `wifi_txpower=auto` together now releases the previous power limit. If the driver rejects the request, the network service remembers to retry. A numeric limit is checked again after a country change, even on the same interface. Removing both keys restores automatic power control when there is no other limit.
@@ -514,16 +540,6 @@ request interrupts the delay and prevents another restart.
 without `wlan0`, `bootsyncd` used 36 KiB of the NOMMU pool, down from 140 KiB.
 Its CPU time over 50 idle seconds fell from 12.82 to 4.30 ms.
 The monitor still checks for changes every second and saves after three quiet seconds.
-
-**Native services in M3-lab.** With the consoles waiting and no `wlan0`,
-idle use of the NOMMU process pool fell from **528 to 176 KiB**.
-The new `init`, `inetd` and `syslogd` together use 76 KiB. Their idle CPU
-time stayed at zero over 50 seconds. Separate loopback tests measured
-**192 to 32 KiB** for the DHCP client and **168 to 28 KiB** for the SoftAP
-server. The standard IPv4 lease callback also runs in C. BusyBox still
-provides the shell, one-shot time sync and other commands.
-[Measurements, scope and reproduction](linux/tests/services-2027-01-02.md) cover the
-emulator tests and the remaining hardware checks.
 
 **Network startup.** `S40network` now runs as a native C program. In
 [ESP32-P4 emulator tests](linux/tests/network-native-2027-01-02.md) without `wlan0`, peak extra
