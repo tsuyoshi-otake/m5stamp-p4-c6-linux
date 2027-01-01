@@ -515,6 +515,13 @@ straight away.  Most keys apply on save; a few (`sdio_mhz`,
 the next boot.  If the boot-time FAT read failed, the menu says so
 and refuses to claim a save — check for `NOT-SAVED.txt` on the drive.
 
+On builds with batch reads, `m5-config get hostname channel wifi_mode`
+prints the values in argument order. Passwords and the Wi-Fi passphrase
+still print only `set` or `not set`. Read `authorized_keys` and
+`root_authorized_keys` separately. The command checks all names before
+printing and keeps no data between calls. See the
+[seven-key benchmark](linux/tests/batch-2027-01-02.md).
+
 ---
 
 ## Optional Hardware: USB Mass Storage Carrier

@@ -1304,9 +1304,16 @@ do_get is_key_line pwroff_support _cleanup _drive_clean key_maxlen \
 _kbroww _kblock _kb_keys _kb_field _kb_char _kb_hit _kb_press"
 _lint_hit=0
 for fn in $_lint_fns; do
-	awk -v f="$fn" 'index($0, f "()") == 1 { on = 1 }
+	# Single-key helpers are defined inside a guard. Match their closing
+	# brace at the same indentation, without stopping at inner blocks.
+	awk -v f="$fn" '
+		!on {
+			match($0, /^[[:blank:]]*/)
+			pad = substr($0, 1, RLENGTH)
+			if (index($0, pad f "()") == 1) on = 1
+		}
 		on { print }
-		on && /^}/ { exit }' "$text" "$tool" "$devices" "$writer" > "$tmp/fnbody"
+		on && index($0, pad "}") == 1 { exit }' "$text" "$tool" "$devices" "$writer" > "$tmp/fnbody"
 	[ -s "$tmp/fnbody" ] || { _lint_hit=1; bad "lint: $fn not found"; continue; }
 	grep -nE '\$\([^()]' "$tmp/fnbody" &&
 		{ _lint_hit=1; bad "lint: \$( ) inside $fn"; }

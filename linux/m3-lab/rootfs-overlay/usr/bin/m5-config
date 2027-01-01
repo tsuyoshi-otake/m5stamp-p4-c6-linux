@@ -4,7 +4,7 @@
 #
 #   m5-config                 interactive menus (serial, SSH, panel console)
 #   m5-config list            managed keys and their current values
-#   m5-config get KEY         print the current value (secrets print "set")
+#   m5-config get KEY...      print scalar values in order (secrets masked)
 #   m5-config set KEY VALUE   validate, write to the boot FAT, save, apply
 #   m5-config set KEY ""      remove the key (where a missing key is valid)
 #   m5-config set KEY -       read the value from stdin (secrets)
@@ -24,25 +24,11 @@
 # paths (key read, key edit) stay shell-builtin; mount/md5sum/eject run
 # only on a real write.
 
-RUN_DIR="${M5CFG_RUN_DIR:-/run}"
-BOOT_IMG="${M5CFG_BOOT_IMG:-/tmp/boot.img}"
 PUB_DIR="${M5CFG_TMP:-/tmp}"
-UDC_ROOT="${RUN_SYSTEM_CLASS_UDC_ROOT:-/sys/class/udc}"
-SAVE_WAIT="${M5CFG_SAVE_WAIT:-15}"
-NOSAVE_MARK="$RUN_DIR/.boot-nosave"
-FLASH_HASH_FILE="$RUN_DIR/.boot-flash-md5"
 ETC_BOARD="${M5CFG_ETC_BOARD:-/etc/board}"
 BOOT_MNT="${M5CFG_BOOT_MNT:-/boot}"
 HOME_M5="${M5CFG_HOME_M5:-/home/m5}"
 HOME_ROOT="${M5CFG_HOME_ROOT:-/root}"
-WORK_IMG="$PUB_DIR/.m5cfg-img.$$"
-MNT="$RUN_DIR/.m5cfg-mnt.$$"
-# bootsyncd and S40network count the saves they have dealt with in
-# APPLY_DONE; the command-line "set" waits up to APPLY_WAIT seconds for
-# its own (_apply_wait).  _AWAIT is 1 on that path only.
-APPLY_DONE="$RUN_DIR/.netapply.done"
-APPLY_WAIT="${M5CFG_APPLY_WAIT:-10}"
-_AWAIT=0
 # Hush supports ANSI-C quoting. Avoid a second shell image on NOMMU.
 # Older host /bin/sh implementations treat the dollar as literal.
 CR=$'\r'
@@ -73,48 +59,6 @@ key_file() { # -> KF
 key_secret() {
 	case "$1" in wifi_psk|password|root_password) return 0 ;; *) return 1 ;; esac
 }
-key_unset_ok() {
-	case "$1" in password|root_password) return 1 ;; *) return 0 ;; esac
-}
-# key_maxlen KEY -> KMAX: typing cap for ttext ("" = no cap).  Only a
-# cap while typing; the key's validator in do_set is still the gate.
-key_maxlen() {
-	case "$1" in
-		hostname|wifi_ssid) KMAX=32 ;;
-		wifi_psk) KMAX=63 ;;
-		password|root_password) KMAX=64 ;;
-		ext5v_en|ext_ant_en) KMAX=1 ;;
-		*) KMAX="" ;;
-	esac
-}
-# A key that can only be set where its apply path exists.
-BLDIR="${M5CFG_BLDIR:-/sys/class/backlight}"
-TEXTCOLOR_LIB="${M5CFG_TEXTCOLOR_LIB:-/usr/lib/board/textcolor.sh}"
-SYSBOARD=${M5CFG_SYS_BOARD:-/sys/kernel/board}
-CAMDRV=${M5CFG_CAM_DRV:-/sys/bus/platform/drivers/esp32p4-csi-cam}
-RAILS=${M5CFG_RAILS:-/usr/sbin/tab5-rails}
-key_present() {
-	case "$1" in
-		ext5v_en|ext_ant_en|charger) [ -x "$RAILS" ] ;;
-		camera) [ -d "$CAMDRV" ] ;;
-		lp_core|lp_program|lp_period) [ -d "$SYSBOARD/lp_core" ] ;;
-		brightness)
-			# only where a backlight exists (Tab5 panel); on the
-			# Stamp-P4 the key is hidden from list, rejected in set
-			# and the Display menu entry is already gated the same
-			# way.
-			for _d in "$BLDIR"/*/brightness; do
-				[ -f "$_d" ] && return 0
-			done
-			return 1 ;;
-		text_color)
-			# only where the preset table ships (Tab5); on the
-			# Stamp the lib is absent and the key is hidden from
-			# list and rejected in set.
-			[ -r "$TEXTCOLOR_LIB" ] ;;
-		*) return 0 ;;
-	esac
-}
 key_known() {
 	case "$1" in
 		hostname|wifi_mode|wifi_ssid|wifi_psk|wifi_pmf|wifi_ap_prefix|channel|country|\
@@ -125,17 +69,6 @@ key_known() {
 		*) return 1 ;;
 	esac
 }
-# Keys that exist in the files but are not managed here; "set" on them
-# explains why instead of "unknown key".
-key_explained() { # -> KX
-	case "$1" in
-		device_id) KX="device_id is written at first boot; it is not edited" ;;
-		ssid|psk) KX="credentials.txt ssid=/psk= are the generated values for reference; the live Wi-Fi settings are wifi_ssid/wifi_psk in config.txt or wpa_supplicant.conf" ;;
-		maxcpus) KX="maxcpus has no effect; the CPU count is built into the image" ;;
-		*) KX=""; return 1 ;;
-	esac
-}
-
 # ------------------------------------------------------------- reading ----
 
 # Effective file for reads: the published /tmp copy, then the mounted
@@ -168,40 +101,9 @@ is_key_line() {
 	line_key "$1" "${3:-1}" && [ "$_k" = "$2" ]
 }
 
-# First "key=" value in the effective file (builtins only).  Sets
-# CFG_VAL to the value with surrounding blanks trimmed.
-cfg_get() { # -> CFG_VAL
-	CFG_VAL=""
-	key_file "$1"; eff_file "$KF" || return 1
-	_found=1
-	_cfg_n=0
-	while IFS= read -r _l || [ -n "$_l" ]; do
-		_cfg_n=$((_cfg_n + 1))
-		case "$_l" in '#'*) continue ;; *"$1"*=*) ;; *) continue ;; esac
-		_l=${_l%"$CR"}
-		if is_key_line "$_l" "$1" "$_cfg_n"; then
-			_v=${_l#*=}
-			_found=0
-			break
-		fi
-	done < "$EFF"
-	[ "$_found" -eq 0 ] || return 1
-	trim_value "$_v"
-}
-
 trim_value() { # -> CFG_VAL
 	_v=${1#"${1%%[![:blank:]]*}"}
 	CFG_VAL=${_v%"${_v##*[![:blank:]]}"}
-}
-
-# The installed authorized_keys (the drive file lives inside the image;
-# the .ssh copy installed at the last save mirrors it).
-keys_file() { # -> KFILE
-	case "$1" in
-		authorized_keys) KFILE=$HOME_M5/.ssh/authorized_keys ;;
-		root_authorized_keys) KFILE=$HOME_ROOT/.ssh/authorized_keys ;;
-		*) KFILE="" ;;
-	esac
 }
 
 # When both Wi-Fi fields need defaults, scan the WPA file just once.
@@ -235,21 +137,6 @@ wpa_defaults() { # -> ESSID, WPA_MODE
 
 # --------------------------------------------------------------- cli ----
 
-usage() {
-	cat >&2 <<-'EOF'
-	usage:
-	  m5-config                  interactive settings menu
-	  m5-config list             managed keys and current values
-	  m5-config get KEY          print the value (secrets print "set")
-	  m5-config set KEY VALUE    validate, write, save to flash, apply
-	                             (returns when the change is live)
-	  m5-config set KEY ""       remove the key where valid
-	  m5-config set KEY -        read the value from stdin (secrets)
-	set exits 0 saved, 1 rejected, 2 not saved (#43), 3 unconfirmed.
-	EOF
-	exit 64
-}
-
 # do_get echoes the value for the CLI and also leaves it in DG_VAL so
 # menu code can read it without a command substitution (each $( ) is
 # one more ~480 KB hush exec on NOMMU).
@@ -257,24 +144,34 @@ do_get() { # -> DG_VAL, prints value
 	key_known "$1" || {
 		key_explained "$1" && echo "$KX" >&2
 		die "unknown key '$1'" ; }
-	if key_secret "$1"; then
-		cfg_get "$1" 2>/dev/null
-		[ -n "$CFG_VAL" ] && DG_VAL=set || DG_VAL="not set"
-		echo "$DG_VAL"
-		return 0
-	fi
 	case "$1" in
 		authorized_keys|root_authorized_keys)
 			keys_file "$1"
 			if [ -s "$KFILE" ]; then cat "$KFILE"; else echo "no keys"; fi
 			DG_VAL=""; return 0 ;;
 	esac
-	cfg_get "$1" 2>/dev/null || CFG_VAL=""
+	# Batch reads supply an already-trimmed value, including an empty one.
+	if [ "$#" -eq 2 ]; then
+		CFG_VAL=$2
+	else
+		cfg_get "$1" 2>/dev/null || CFG_VAL=""
+	fi
+	if key_secret "$1"; then
+		[ -n "$CFG_VAL" ] && DG_VAL=set || DG_VAL="not set"
+		echo "$DG_VAL"
+		return 0
+	fi
 	v=$CFG_VAL
 	if [ -z "$v" ]; then
 		case "$1" in
-			wifi_ssid) wpa_defaults ssid 2>/dev/null; v=$ESSID ;;
-			wifi_mode) wpa_defaults 2>/dev/null; v=$WPA_MODE ;;
+			wifi_ssid|wifi_mode)
+				if [ "$#" -eq 1 ]; then
+					wpa_defaults "${1#wifi_}" 2>/dev/null
+				elif [ "$_batch_wpa" = 0 ]; then
+					wpa_defaults 2>/dev/null
+					_batch_wpa=1
+				fi
+				if [ "$1" = wifi_ssid ]; then v=$ESSID; else v=$WPA_MODE; fi ;;
 			wifi_ap_prefix) v=24 ;;
 			wifi_txpower) default_txpower ;;
 		esac
@@ -290,12 +187,71 @@ default_txpower() { # -> v
 	v="${v:-auto} (board default)"
 }
 
-# Hush retains parsed function bodies. A single-key read doesn't need
-# the list formatter, menu or writer.
-if [ "${1:-}" = get ]; then
-	[ $# -eq 2 ] || usage
-	do_get "$2"
-	exit $?
+# A batch uses list_read. Leave the single-key reader and file helpers
+# out of the resident function table on that path.
+if [ "${1:-}" != get ] || [ "$#" -le 2 ]; then
+	# Keys that exist in the files but are not managed here; "set" on them
+	# explains why instead of "unknown key".
+	key_explained() { # -> KX
+		case "$1" in
+			device_id) KX="device_id is written at first boot; it is not edited" ;;
+			ssid|psk) KX="credentials.txt ssid=/psk= are the generated values for reference; the live Wi-Fi settings are wifi_ssid/wifi_psk in config.txt or wpa_supplicant.conf" ;;
+			maxcpus) KX="maxcpus has no effect; the CPU count is built into the image" ;;
+			*) KX=""; return 1 ;;
+		esac
+	}
+
+	# First "key=" value in the effective file (builtins only).  Sets
+	# CFG_VAL to the value with surrounding blanks trimmed.
+	cfg_get() { # -> CFG_VAL
+		CFG_VAL=""
+		key_file "$1"; eff_file "$KF" || return 1
+		_found=1
+		_cfg_n=0
+		while IFS= read -r _l || [ -n "$_l" ]; do
+			_cfg_n=$((_cfg_n + 1))
+			case "$_l" in '#'*) continue ;; *"$1"*=*) ;; *) continue ;; esac
+			_l=${_l%"$CR"}
+			if is_key_line "$_l" "$1" "$_cfg_n"; then
+				_v=${_l#*=}
+				_found=0
+				break
+			fi
+		done < "$EFF"
+		[ "$_found" -eq 0 ] || return 1
+		trim_value "$_v"
+	}
+
+	# The installed authorized_keys (the drive file lives inside the image;
+	# the .ssh copy installed at the last save mirrors it).
+	keys_file() { # -> KFILE
+		case "$1" in
+			authorized_keys) KFILE=$HOME_M5/.ssh/authorized_keys ;;
+			root_authorized_keys) KFILE=$HOME_ROOT/.ssh/authorized_keys ;;
+			*) KFILE="" ;;
+		esac
+	}
+
+	usage() {
+		cat >&2 <<-'EOF'
+		usage:
+		  m5-config                  interactive settings menu
+		  m5-config list             managed keys and current values
+		  m5-config get KEY...       values in argument order (secrets masked)
+		  m5-config set KEY VALUE    validate, write, save to flash, apply
+		                             (returns when the change is live)
+		  m5-config set KEY ""       remove the key where valid
+		  m5-config set KEY -        read the value from stdin (secrets)
+		set exits 0 saved, 1 rejected, 2 not saved (#43), 3 unconfirmed.
+		EOF
+		exit 64
+	}
+
+	if [ "${1:-}" = get ]; then
+		[ $# -eq 2 ] || usage
+		do_get "$2"
+		exit $?
+	fi
 fi
 
 # list_read FILE [KEY ...] takes the first definition of each key,
@@ -342,6 +298,77 @@ item_value() { # -> CFG_VAL
 			CFG_VAL=${_items#*"$NL$1="}
 			CFG_VAL=${CFG_VAL%%"$NL"*} ;;
 		*) CFG_VAL=${2-} ;;
+	esac
+}
+
+# Read each selected file at most once. Validate before printing, and
+# preserve argument order and repetitions. Public key files are multiline.
+if [ "${1:-}" = get ]; then
+	shift
+	_batch_config=""
+	_batch_creds=""
+	for k in "$@"; do
+		key_known "$k" || die "unknown key in batch" 64
+		key_file "$k"
+		case "$KF" in
+			config.txt) _batch_config="$_batch_config $k" ;;
+			credentials.txt) _batch_creds="$_batch_creds $k" ;;
+			*) die "read authorized_keys or root_authorized_keys individually" 64 ;;
+		esac
+	done
+	_items=$NL
+	_batch_wpa=0
+	# Word splitting is limited to names from the key_known allowlist.
+	[ -z "$_batch_config" ] || list_read config.txt $_batch_config 2>/dev/null
+	[ -z "$_batch_creds" ] || list_read credentials.txt $_batch_creds 2>/dev/null
+	for k in "$@"; do
+		item_value "$k"
+		do_get "$k" "$CFG_VAL"
+	done
+	exit 0
+fi
+
+# Reads above do not need the menu limits or board capability probes.
+key_unset_ok() {
+	case "$1" in password|root_password) return 1 ;; *) return 0 ;; esac
+}
+# key_maxlen KEY -> KMAX: typing cap for ttext ("" = no cap).  Only a
+# cap while typing; the key's validator in do_set is still the gate.
+key_maxlen() {
+	case "$1" in
+		hostname|wifi_ssid) KMAX=32 ;;
+		wifi_psk) KMAX=63 ;;
+		password|root_password) KMAX=64 ;;
+		ext5v_en|ext_ant_en) KMAX=1 ;;
+		*) KMAX="" ;;
+	esac
+}
+# A key that can only be set where its apply path exists.
+BLDIR="${M5CFG_BLDIR:-/sys/class/backlight}"
+TEXTCOLOR_LIB="${M5CFG_TEXTCOLOR_LIB:-/usr/lib/board/textcolor.sh}"
+SYSBOARD=${M5CFG_SYS_BOARD:-/sys/kernel/board}
+CAMDRV=${M5CFG_CAM_DRV:-/sys/bus/platform/drivers/esp32p4-csi-cam}
+RAILS=${M5CFG_RAILS:-/usr/sbin/tab5-rails}
+key_present() {
+	case "$1" in
+		ext5v_en|ext_ant_en|charger) [ -x "$RAILS" ] ;;
+		camera) [ -d "$CAMDRV" ] ;;
+		lp_core|lp_program|lp_period) [ -d "$SYSBOARD/lp_core" ] ;;
+		brightness)
+			# only where a backlight exists (Tab5 panel); on the
+			# Stamp-P4 the key is hidden from list, rejected in set
+			# and the Display menu entry is already gated the same
+			# way.
+			for _d in "$BLDIR"/*/brightness; do
+				[ -f "$_d" ] && return 0
+			done
+			return 1 ;;
+		text_color)
+			# only where the preset table ships (Tab5); on the
+			# Stamp the lib is absent and the key is hidden from
+			# list and rejected in set.
+			[ -r "$TEXTCOLOR_LIB" ] ;;
+		*) return 0 ;;
 	esac
 }
 
@@ -395,6 +422,21 @@ esac
 _lib=/usr/lib/board
 [ -r "$_lib/m5-config-write.sh" ] || _lib="${0%/*}/../lib/board"
 _writer_loaded=0
+RUN_DIR="${M5CFG_RUN_DIR:-/run}"
+BOOT_IMG="${M5CFG_BOOT_IMG:-/tmp/boot.img}"
+UDC_ROOT="${RUN_SYSTEM_CLASS_UDC_ROOT:-/sys/class/udc}"
+SAVE_WAIT="${M5CFG_SAVE_WAIT:-15}"
+NOSAVE_MARK="$RUN_DIR/.boot-nosave"
+FLASH_HASH_FILE="$RUN_DIR/.boot-flash-md5"
+WORK_IMG="$PUB_DIR/.m5cfg-img.$$"
+MNT="$RUN_DIR/.m5cfg-mnt.$$"
+# bootsyncd and S40network count the saves they have dealt with in
+# APPLY_DONE; the command-line "set" waits up to APPLY_WAIT seconds for
+# its own (_apply_wait).  _AWAIT is 1 on that path only.
+APPLY_DONE="$RUN_DIR/.netapply.done"
+APPLY_WAIT="${M5CFG_APPLY_WAIT:-10}"
+_AWAIT=0
+
 load_writer() {
 	[ "$_writer_loaded" = 1 ] && return 0
 	if [ ! -r "$_lib/m5-config-write.sh" ] || ! . "$_lib/m5-config-write.sh"; then

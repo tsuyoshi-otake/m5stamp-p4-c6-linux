@@ -1,5 +1,6 @@
 #!/bin/sh
 # On the board or in a P4 Linux guest: sh /tmp/profile-runtime.sh
+# For grouped reads, use sh /tmp/profile-runtime.sh batch [old-m5-config]
 # For the drive import helpers, use sh /tmp/profile-runtime.sh sync
 # For settings, use sh /tmp/profile-runtime.sh settings /tmp/fixture.txt
 # Never invoke a service or touch the live configuration or watchdog.
@@ -75,6 +76,48 @@ sample_memory() {
 		worker=
 	done
 }
+
+# Alternate individual reads and a batch against an isolated fixture.
+# Optional argument: pre-change m5-config for the individual reads.
+if [ "${1:-}" = batch ]; then
+	tool=/usr/bin/m5-config
+	original=${2:-$tool}
+	[ -x "$tool" ] && [ -x "$original" ] || exit 1
+	export M5CFG_TMP=$dir M5CFG_BOOT_MNT=$dir M5CFG_ETC_BOARD=$dir
+	printf '\357\273\277hostname=sample\r\nchannel=6\r\n# wifi_mode=sta\r\nwifi_psk=masked\r\nchannel=11\r\n' > "$dir/config.txt"
+	printf 'network={\n ssid="test net"\n mode=2\n}\n' > "$dir/wpa_supplicant.conf"
+	printf 'password=masked\n' > "$dir/credentials.txt"
+	keys="hostname channel wifi_mode wifi_ssid wifi_psk password wifi_ap_prefix"
+	separate() {
+		for key in $keys; do "$original" get "$key" || return 1; done
+	}
+	together() { "$tool" get $keys; }
+	printf 'sample\n6\nap\ntest net\nset\nset\n24\n' > "$dir/expected"
+	separate > "$dir/old"
+	together > "$dir/new"
+	cmp "$dir/expected" "$dir/old"
+	cmp "$dir/expected" "$dir/new"
+	trial() {
+		counters
+		begin=$wall ticks=$cpu
+		"$1" >/dev/null || exit 1
+		counters
+		echo "PERF $1 1 $begin $wall $((cpu-ticks))"
+	}
+	round=0
+	while [ "$round" -lt 10 ]; do
+		trial separate
+		trial together
+		trial together
+		trial separate
+		round=$((round+1))
+	done
+	separate_quiet() { separate >/dev/null; }
+	together_quiet() { together >/dev/null; }
+	sample_memory 3 separate_quiet together_quiet
+	echo 'PASS batch'
+	exit 0
+fi
 
 # Compare the installed save helpers with synthetic files on tmpfs. No
 # device, live configuration, trigger, mount or flash writes are needed.

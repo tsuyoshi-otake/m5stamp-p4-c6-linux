@@ -79,6 +79,11 @@ CPU tick、NOMMU プールの追加使用量を比較する。Wi-Fi 設定の読
 [設定取り込みの比較](linux/tests/sync-2027-01-02.md)に従い、出荷時の設定でも確認する。
 フラッシュへの書き込みと実機の USB 転送は別途検証する。
 
+`m5-config get` の一括取得は `sh /tmp/profile-runtime.sh batch /previous` で測る。
+`/previous` に変更前の実行ファイルを置く。パスを省略すると現行版の個別取得と一括取得を比較する。
+[7項目の測定手順](linux/tests/batch-2027-01-02.md)に従い、出力の一致、中央値と p95、
+子プロセスを含む CPU tick、処理中の追加メモリを確認する。
+
 アイドル時の比較には [profile-idle.sh](linux/tools/profile-idle.sh) を検証用イメージだけに配置し、
 通常の init で起動する。[アイドル測定手順](linux/tests/idle-2027-01-02.md)に従って
 C6 の復旧中と待機中を分け、CPU tick と測定用シェルを除いた NOMMU プール使用量を比較する。
