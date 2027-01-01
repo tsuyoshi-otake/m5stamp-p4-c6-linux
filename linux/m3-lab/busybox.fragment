@@ -1,6 +1,4 @@
-# BusyBox services for the NOMMU Dropbear inetd front-end (inetd itself is
-# in busybox-inetd, below) and for directional Wi-Fi bring-up diagnostics
-# (ARP/ICMP/TCP/22 on the STA iface).
+# M3-lab utilities for Wi-Fi bring-up and diagnostics.
 CONFIG_PASSWD=y
 CONFIG_MODPROBE=y
 # S05 passes file=/removable=/iSerialNumber= to g_mass_storage on the
@@ -156,23 +154,15 @@ CONFIG_FEATURE_PREFER_APPLETS=y
 # #24: S05 hashes the per-device m5 password from credentials.txt at boot.
 CONFIG_CRYPTPW=y
 
-# #26: S05 needs -s/-b. The active syslogd uses busybox-daemons/syslogd.config.
-CONFIG_FEATURE_ROTATE_LOGFILE=y
-
 # #17: S05 formats the /tmp ramdisk (/dev/ram0) at boot.
 CONFIG_MKE2FS=y
 
-# #23: package/busybox-daemons builds one binary per resident applet.
-# Leave these three out so PREFER_APPLETS cannot use this full image.
-# Buildroot requires init here. post-build.sh links /sbin/init to
-# /bin/busybox-init and installs the three corresponding daemon links.
+# Keep these out of the main shell image even with PREFER_APPLETS.
+# Buildroot requires init in the main BusyBox. The rootfs finalizer
+# points /sbin/init and the four service links at native programs.
 # CONFIG_INETD is not set
 # CONFIG_SYSLOGD is not set
 # CONFIG_UDHCPD is not set
-
-# #45: udhcpc runs from busybox-udhcpc, a dedicated minimal BusyBox; drop it
-# from the full image so /sbin/udhcpc has a single owner and the resident
-# shells shrink by the applet's size too.
 # CONFIG_UDHCPC is not set
 
 # #37: su lives in busybox-su, a separate setuid binary; keep it out of this

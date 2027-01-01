@@ -95,11 +95,12 @@ Wi-Fi の接続条件が異なる測定や `init=/bin/sh` の測定を混ぜな�
 Enter だけでもシェルが起動する。起動済みのシェルは `exit` で閉じるまで残る。
 [未操作時の測定と再接続テスト](linux/tests/console-2027-01-02.md)を参照。
 
-常駐デーモンを比較するときは、一体版と分割版を同じツールチェーンでビルドする。
-[デーモン別の計測結果と手順](linux/tests/daemons-2027-01-02.md)に従い、各条件で3回起動する。
-`init`、`inetd`、`syslogd` が計測ログに実名で1回ずつ出ていることを各時点で確認する。
-単独アプレットでは NOMMU の再実行先が `/proc/self/exe` だとプロセス名が `exe` になるため、
-`syslogd` などの `CONFIG_BUSYBOX_EXEC_PATH` と rootfs のリンクを一致させる。
+常駐デーモンを比較するときは、[専用 C 版と DHCP の計測手順](linux/tests/services-2027-01-02.md) に従う。
+M3-lab の `init`、`inetd`、`syslogd`、`udhcpc`、`udhcpd` は `lab-services` の個別 bFLT。
+`/usr/lib/board/lease-apply` と5つのリンク先を確認し、変更前後を同じ条件で各3回起動する。
+端末未操作で65秒待機後の50秒を取り、常駐量、CPU 時間、切り替え回数を分けて記録する。
+`linux/tools/profile-services` は使い捨てゲスト専用。STA の更新・解放・再取得と SoftAP の
+/24・/27 を別途検証し、通信試験と標準フックの測定を区別する。SDIO の通過だけで Wi-Fi 接続済みとしない。
 
 監視プログラムは [respawn の比較手順](linux/tests/respawn-2027-01-02.md)に従う。
 端末が起動しても SSH の動作を別途検査する。計測の開始時と終了時に

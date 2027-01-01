@@ -163,34 +163,35 @@ if [ -n "${bb_links}" ]; then
 	done
 fi
 
-# On NOMMU every daemon loads a private copy of its executable. Point
-# each link at its own BusyBox, including init (also in the full build).
-link_busybox_daemons() {
-	for link in sbin/init usr/sbin/inetd sbin/syslogd usr/sbin/udhcpd; do
-		bin="bin/busybox-${link##*/}"
-		if [ ! -f "${TARGET_DIR}/${bin}" ] || [ ! -x "${TARGET_DIR}/${bin}" ] ||
-		   [ -L "${TARGET_DIR}/${bin}" ]; then
-			echo "M3-lab: expected a standalone executable at ${bin}" >&2
+# Install the five M3-lab entry points after all applet links and overlays.
+# The SSH supervisor, network monitor and watchdog depend on the comm names.
+link_lab_services() {
+	hook="$TARGET_DIR/usr/lib/board/lease-apply"
+	if [ -L "$hook" ] || [ ! -f "$hook" ] || [ ! -x "$hook" ] ||
+	   [ "$(head -c 4 "$hook")" != bFLT ]; then
+		echo "M3-lab: missing native DHCP lease handler" >&2
+		exit 1
+	fi
+	for link in sbin/init usr/sbin/inetd sbin/syslogd sbin/udhcpc usr/sbin/udhcpd; do
+		name=${link##*/}
+		bin="usr/lib/board/$name"
+		file="$TARGET_DIR/$bin"
+		if [ -L "$file" ] || [ ! -f "$file" ] || [ ! -x "$file" ] ||
+		   [ "$(head -c 4 "$file")" != bFLT ]; then
+			echo "M3-lab: missing standalone bFLT at $bin" >&2
 			exit 1
 		fi
-		case "${link}" in
-			usr/*) target="../../${bin}" ;;
-			*) target="../${bin}" ;;
+		case "$link" in
+			usr/*) target="../../$bin" ;;
+			*) target="../$bin" ;;
 		esac
-		ln -sfn "${target}" "${TARGET_DIR}/${link}"
+		ln -sfn "$target" "$TARGET_DIR/$link"
+		rm -f "$TARGET_DIR/bin/busybox-$name"
 	done
-	# No initramfs. Also remove the old image on incremental builds.
-	rm -f "${TARGET_DIR}/linuxrc" "${TARGET_DIR}/bin/busybox-daemons"
+	# Discard old applet links and combined image on incremental builds.
+	rm -f "$TARGET_DIR/linuxrc" "$TARGET_DIR/bin/busybox-daemons"
 }
-if [ -x "${TARGET_DIR}/bin/busybox-init" ] ||
-   { [ -n "${BR2_CONFIG:-}" ] && grep -qx 'BR2_PACKAGE_BUSYBOX_DAEMONS=y' "${BR2_CONFIG}"; }; then
-	link_busybox_daemons
-fi
-
-# #45: udhcpc stays resident to manage its lease.
-if [ -x "${TARGET_DIR}/bin/busybox-udhcpc" ]; then
-	ln -sfn ../bin/busybox-udhcpc "${TARGET_DIR}/sbin/udhcpc"
-fi
+link_lab_services
 
 # LAB_TOOLS=0 (#32) builds without dbclient; drop the other
 # bring-up entry points with it.
@@ -242,6 +243,8 @@ if [ -x "${FLTHDR}" ]; then
 	done
 	# Small helpers only need BusyBox's floor.
 	for bin in usr/lib/board/bootsyncd usr/lib/board/link-txpower usr/lib/board/c6-recover \
+		usr/lib/board/init usr/lib/board/inetd usr/lib/board/syslogd \
+		usr/lib/board/udhcpc usr/lib/board/udhcpd usr/lib/board/lease-apply \
 		usr/sbin/respawn usr/sbin/console-wait usr/sbin/mdnsd usr/sbin/run-system \
 		usr/bin/wifi-qr usr/bin/touch-dots usr/bin/m5-key \
 		usr/bin/hci-scan usr/bin/hci-adv \

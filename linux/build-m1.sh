@@ -2256,7 +2256,8 @@ profile_fail_closed_after_rootfs() {
 				echo "m3-lab rootfs check failed: S40network does not point to network-init" >&2
 				exit 1
 			fi
-			for required in "${target}/usr/lib/board/network-init" "${target}/usr/lib/board/c6-recover"; do
+			for required in "${target}/usr/lib/board/network-init" "${target}/usr/lib/board/c6-recover" \
+				"${target}/usr/lib/board/lease-apply"; do
 				if [[ ! -x "$required" || "$(head -c 4 "$required")" != bFLT ]]; then
 					echo "m3-lab rootfs check failed: missing native executable: ${required}" >&2
 					exit 1
@@ -2526,6 +2527,9 @@ else
 	set_config_value "${br_output}/.config" BR2_PACKAGE_TCPDUMP "# BR2_PACKAGE_TCPDUMP is not set"
 	set_config_value "${br_output}/.config" BR2_PACKAGE_MICROPYTHON_NOMMU "# BR2_PACKAGE_MICROPYTHON_NOMMU is not set"
 fi
+# Disable obsolete single-applet variants in reused build directories.
+set_config_value "${br_output}/.config" BR2_PACKAGE_BUSYBOX_DAEMONS "# BR2_PACKAGE_BUSYBOX_DAEMONS is not set"
+set_config_value "${br_output}/.config" BR2_PACKAGE_BUSYBOX_UDHCPC "# BR2_PACKAGE_BUSYBOX_UDHCPC is not set"
 if $lab_profile; then
 	# The PSRAM-to-flash A/B commit request is deliberately restricted to the
 	# m3-lab USB configuration workflow.  Other profiles may read the boot
@@ -2538,16 +2542,13 @@ if $lab_profile; then
 	set_config_value "${br_output}/.config" BR2_PACKAGE_MDNS_ANSWER y
 	# Respawn daemons without a resident BusyBox subshell each.
 	set_config_value "${br_output}/.config" BR2_PACKAGE_RESPAWN y
-	# init, inetd, syslogd and udhcpd from a minimal second BusyBox (#23).
-	set_config_value "${br_output}/.config" BR2_PACKAGE_BUSYBOX_DAEMONS y
+	# PID 1, the SSH listener, logging and both IPv4 DHCP roles.
+	set_config_value "${br_output}/.config" BR2_PACKAGE_LAB_SERVICES y
 	# A setuid su-only BusyBox: m5 -> root over SSH (#37).
 	set_config_value "${br_output}/.config" BR2_PACKAGE_BUSYBOX_SU y
 	# awk, less, tar, wget, top, ... from a third BusyBox, loaded only when run.
 	set_config_value "${br_output}/.config" BR2_PACKAGE_BUSYBOX_TOOLS y
 	set_config_value "${br_output}/.config" BR2_PACKAGE_BUSYBOX_COMPACT y
-	# udhcpc alone in a dedicated BusyBox so the lease-lifetime process
-	# keeps ~300 KB of pool that the full image would pin (#45).
-	set_config_value "${br_output}/.config" BR2_PACKAGE_BUSYBOX_UDHCPC y
 	# PR_SET_SYSTEM_WORK wrapper so system scripts keep system-side
 	# NOMMU classification when a user starts them (#50 round 4).
 	set_config_value "${br_output}/.config" BR2_PACKAGE_RUN_SYSTEM y
@@ -2581,6 +2582,7 @@ if $lab_profile; then
 		set_config_value "${br_output}/.config" BR2_PACKAGE_CAM_DUMP "# BR2_PACKAGE_CAM_DUMP is not set"
 	fi
 else
+	set_config_value "${br_output}/.config" BR2_PACKAGE_LAB_SERVICES "# BR2_PACKAGE_LAB_SERVICES is not set"
 	set_config_value "${br_output}/.config" BR2_PACKAGE_BOOT_COMMIT "# BR2_PACKAGE_BOOT_COMMIT is not set"
 	set_config_value "${br_output}/.config" BR2_PACKAGE_BOOTSYNCD "# BR2_PACKAGE_BOOTSYNCD is not set"
 	set_config_value "${br_output}/.config" BR2_PACKAGE_WIFI_QR "# BR2_PACKAGE_WIFI_QR is not set"
@@ -2636,6 +2638,10 @@ if $network_profile; then
 	if ! $lab_profile; then
 		make "${make_args[@]}" network-minimal-dirclean
 	fi
+fi
+if $lab_profile; then
+	# start.S and watch-io.h live outside lab-services' package checksum.
+	make "${make_args[@]}" lab-services-dirclean
 fi
 if $ssh_profile; then
 	# Dropbear's localoptions header is appended during its extract hook.  A
@@ -2810,11 +2816,12 @@ if $ssh_profile; then
 			"BR2_PACKAGE_WIRELESS_REGDB=y" \
 			"BR2_PACKAGE_MDNS_ANSWER=y" \
 			"BR2_PACKAGE_RESPAWN=y" \
-			"BR2_PACKAGE_BUSYBOX_DAEMONS=y" \
+			"BR2_PACKAGE_LAB_SERVICES=y" \
 			"BR2_PACKAGE_BUSYBOX_SU=y" \
 			"BR2_PACKAGE_BUSYBOX_TOOLS=y" \
 			"BR2_PACKAGE_BUSYBOX_COMPACT=y" \
-			"BR2_PACKAGE_BUSYBOX_UDHCPC=y"; do
+			"# BR2_PACKAGE_BUSYBOX_DAEMONS is not set" \
+			"# BR2_PACKAGE_BUSYBOX_UDHCPC is not set"; do
 			grep -Fqx -- "${expected}" "${br_output}/.config" || {
 				echo "m3-lab config check failed: ${expected}" >&2
 				exit 1
@@ -2832,23 +2839,18 @@ if $ssh_profile; then
 			echo "m3-lab check failed: boot commit helper missing" >&2
 			exit 1
 		}
-		for link in sbin/init usr/sbin/inetd sbin/syslogd usr/sbin/udhcpd; do
-			case "${link}" in
-				usr/*) daemon_target="../../bin/busybox-${link##*/}" ;;
-				*) daemon_target="../bin/busybox-${link##*/}" ;;
+		for link in sbin/init usr/sbin/inetd sbin/syslogd sbin/udhcpc usr/sbin/udhcpd; do
+			case "$link" in
+				usr/*) daemon_target="../../usr/lib/board/${link##*/}" ;;
+				*) daemon_target="../usr/lib/board/${link##*/}" ;;
 			esac
-			[[ -x "${br_output}/target/${link}" &&
-			   "$(readlink "${br_output}/target/${link}")" == "${daemon_target}" ]] || {
-				echo "m3-lab check failed: expected ${link} -> ${daemon_target}" >&2
+			[[ -x "${br_output}/target/$link" &&
+			   "$(readlink "${br_output}/target/$link")" == "$daemon_target" &&
+			   "$(head -c 4 "${br_output}/target/$link")" == bFLT ]] || {
+				echo "m3-lab check failed: expected native $link -> $daemon_target" >&2
 				exit 1
 			}
 		done
-		# #45: udhcpc on its own image.  The link is relative
-		# (../bin/busybox-udhcpc), so match the target-name suffix.
-		[[ "$(readlink "${br_output}/target/sbin/udhcpc")" == *busybox-udhcpc ]] || {
-			echo "m3-lab check failed: /sbin/udhcpc does not point at busybox-udhcpc" >&2
-			exit 1
-		}
 		# /bin/su points at the small su-only BusyBox (#37).
 		[[ "$(readlink "${br_output}/target/bin/su")" == *busybox-su ]] || {
 			echo "m3-lab check failed: /bin/su does not point at busybox-su" >&2
@@ -2921,7 +2923,7 @@ if $ssh_profile; then
 				exit 1
 			}
 		fi
-		for opt in INETD SYSLOGD UDHCPD; do
+		for opt in INETD SYSLOGD UDHCPD UDHCPC; do
 			grep -Fqx -- "# CONFIG_${opt} is not set" \
 				"${br_output}"/build/busybox-[0-9]*/.config || {
 				echo "m3-lab check failed: full BusyBox still has ${opt}" >&2
@@ -2966,7 +2968,7 @@ if $ssh_profile; then
 		fi
 	fi
 	[[ -x "${br_output}/target/usr/sbin/inetd" ]] || {
-		echo "SSH profile check failed: BusyBox inetd missing" >&2
+		echo "SSH profile check failed: inetd missing" >&2
 		exit 1
 	}
 	[[ -x "${br_output}/target/usr/sbin/dropbear" ]] || {

@@ -515,10 +515,20 @@ without `wlan0`, `bootsyncd` used 36 KiB of the NOMMU pool, down from 140 KiB.
 Its CPU time over 50 idle seconds fell from 12.82 to 4.30 ms.
 The monitor still checks for changes every second and saves after three quiet seconds.
 
+**Native services in M3-lab.** With the consoles waiting and no `wlan0`,
+idle use of the NOMMU process pool fell from **528 to 176 KiB**.
+The new `init`, `inetd` and `syslogd` together use 76 KiB. Their idle CPU
+time stayed at zero over 50 seconds. Separate loopback tests measured
+**192 to 32 KiB** for the DHCP client and **168 to 28 KiB** for the SoftAP
+server. The standard IPv4 lease callback also runs in C. BusyBox still
+provides the shell, one-shot time sync and other commands.
+[Measurements, scope and reproduction](linux/tests/services-2027-01-02.md) cover the
+emulator tests and the remaining hardware checks.
+
 **Network startup.** `S40network` now runs as a native C program. In
 [ESP32-P4 emulator tests](linux/tests/network-native-2027-01-02.md) without `wlan0`, peak extra
 NOMMU memory at startup fell from **1,920 to 340 KiB**. CPU time fell by **64.3%**.
-The C6 recovery worker still uses 24 KiB while waiting. Idle memory stayed at 528 KiB.
+The C6 recovery worker still uses 24 KiB while waiting. In that earlier test, idle memory stayed at 528 KiB.
 SquashFS grew by 36 KiB. The timeouts are unchanged. The new code still needs
 hardware testing with a live Wi-Fi connection.
 

@@ -79,10 +79,13 @@ def main() -> None:
     # The everyday commands come from busybox-tools, not the main BusyBox.
     assert 'BR2_PACKAGE_BUSYBOX_TOOLS y' in build
     assert '"BR2_PACKAGE_BUSYBOX_TOOLS=y" \\' in build
-    # #45: udhcpc has a dedicated minimal BusyBox; it ends the expected list.
-    assert 'BR2_PACKAGE_BUSYBOX_UDHCPC y' in build
-    assert '"BR2_PACKAGE_BUSYBOX_UDHCPC=y"; do' in build
-    assert "*busybox-udhcpc ]] ||" in build
+    # Native services own both DHCP roles, including on incremental builds.
+    assert "BR2_PACKAGE_LAB_SERVICES y" in build
+    assert '"BR2_PACKAGE_LAB_SERVICES=y"' in build
+    for obsolete in ("BUSYBOX_DAEMONS", "BUSYBOX_UDHCPC"):
+        assert f'BR2_PACKAGE_{obsolete} y' not in build
+        assert f'"# BR2_PACKAGE_{obsolete} is not set"' in build
+    assert "sbin/udhcpc usr/sbin/udhcpd" in build
     assert "tools_bytes < 480 * 1024" in build
     tools_config = read(
         "linux/buildroot-external/package/busybox-tools/busybox-tools.config"

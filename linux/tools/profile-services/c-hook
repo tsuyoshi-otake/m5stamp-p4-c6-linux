@@ -1,0 +1,13 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Test-only. Run in a disposable P4 guest, never on a live board.
+[ "$interface" = lo ] || exit 1
+case "$1" in
+ bound|renew)
+   if [ "$ip" != 127.0.0.2 ] || [ "$subnet" != 255.255.255.0 ] ||
+     [ "$router" != 127.0.0.1 ] || [ "$dns" != 127.0.0.1 ] || [ "$lease" != 3600 ];then
+     echo invalid >> /run/c-events
+     exit 1
+   fi ;;
+esac
+echo "$1" >>/run/c-events
