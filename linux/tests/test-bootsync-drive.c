@@ -45,6 +45,23 @@ int main(void)
 	ticks(&d, 300);
 	assert(!calls() && access(PENDING, F_OK));
 
+	/* Only a missing counter means zero. A read failure, a partial
+	 * generation or malformed contents must hold the save. */
+	char current[48];
+	assert(!generation(current) && !strcmp(current, "0:0"));
+	assert(!mkdir(SEQ, 0700));
+	assert(generation(current) < 0);
+	assert(!rmdir(SEQ));
+	put(SEQ, "");
+	assert(generation(current) < 0);
+	put(SEQ, "2x\n");
+	assert(generation(current) < 0);
+	put(SEQ, "123456789012345678900\n");
+	assert(generation(current) < 0);
+	put(SEQ, "4294967294\n");
+	assert(!generation(current) && !strcmp(current, "4294967294:0"));
+	assert(!unlink(SEQ));
+
 	put(RUN ".boot-request", "1\n");
 	ticks(&d, 3);
 	assert(!calls() && !access(PENDING, F_OK));
@@ -113,14 +130,15 @@ int main(void)
 	put(RESERVE "/pid", pid);
 	ticks(&d, 120);
 	assert(calls() == 13);
-	/* Collect a failed asynchronous worker without racing its exit. */
-	pid_t child_pid = fork();
-	assert(child_pid >= 0);
-	if (!child_pid) _exit(23);
+	/* Exercise the actual async launch path and collect the worker
+	 * without racing its exit. No child should be left to poll. */
+	char *args[] = {"/bin/sh", "-c", "exit 23", NULL};
+	assert(!launch(args, 1));
 	siginfo_t child;
-	assert(waitid(P_PID, child_pid, &child, WEXITED | WNOWAIT) == 0);
+	assert(waitid(P_ALL, 0, &child, WEXITED | WNOWAIT) == 0);
 	reap_network();
-	assert(waitpid(child_pid, NULL, WNOHANG) == -1 && errno == ECHILD);
+	assert(!network_active);
+	assert(waitpid(child.si_pid, NULL, WNOHANG) == -1 && errno == ECHILD);
 	puts("PASS: native boot drive monitor");
 	return 0;
 }

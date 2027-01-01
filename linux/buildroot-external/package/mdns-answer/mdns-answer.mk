@@ -9,8 +9,10 @@ MDNS_ANSWER_LICENSE = GPL-2.0-only
 
 define MDNS_ANSWER_BUILD_CMDS
 	$(TARGET_CC) $(TARGET_CFLAGS) -std=gnu11 -Wall -Wextra -Werror \
-		$(TARGET_LDFLAGS) -o $(@D)/mdnsd \
-		$(@D)/mdnsd.c
+		-DMDNS_RV32 -Os -ffreestanding -fno-builtin -fno-stack-protector \
+		-fno-pic -fno-pie -msmall-data-limit=0 -mno-relax -mcmodel=medany \
+		$(TARGET_LDFLAGS) -nostdlib -o $(@D)/mdnsd \
+		$(@D)/startup.S $(@D)/mdnsd.c
 endef
 
 define MDNS_ANSWER_INSTALL_TARGET_CMDS

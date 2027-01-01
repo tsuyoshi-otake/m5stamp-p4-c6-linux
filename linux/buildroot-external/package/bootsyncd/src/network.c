@@ -441,6 +441,8 @@ static void txpw_watch(void)
 {
 	char *done;
 	char *applied;
+	if (strcmp(txpw_state, "up") != 0)
+		return;
 	txpw_run[0] = '\0';
 	if (is_file(TXPW_RUN_PATH))
 		(void)read_line(TXPW_RUN_PATH, txpw_run, sizeof(txpw_run));
@@ -449,9 +451,6 @@ static void txpw_watch(void)
 			return;
 		(void)snprintf(txpw_run, sizeof(txpw_run), "%s", "auto");
 	}
-	(void)read_line(TXPW_OPERSTATE_PATH, txpw_state, sizeof(txpw_state));
-	if (strcmp(txpw_state, "up") != 0)
-		return;
 	if (!read_line(TXPW_IFINDEX_PATH, txpw_ifindex, sizeof(txpw_ifindex)) ||
 	    txpw_ifindex[0] == '\0')
 		return;
@@ -496,7 +495,6 @@ static void sta_watch(void)
 {
 	if (!is_file(STA_WAIT_PATH))
 		return;
-	(void)read_line(TXPW_OPERSTATE_PATH, txpw_state, sizeof(txpw_state));
 	if (strcmp(txpw_state, "up") != 0) {
 		sta_wait = 0;
 		return;
@@ -511,6 +509,8 @@ static void sta_watch(void)
 
 static void c6_watch(void)
 {
+	/* One fresh operstate sample per second, shared by all watches below.
+	 * Keep this before the ten-second gate to catch short disconnects. */
 	txpw_tick();
 	if (++c6_ticks < 10)
 		return;

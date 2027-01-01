@@ -29,13 +29,14 @@
 
 static volatile sig_atomic_t stopping;
 static void stop(int sig) { (void)sig; stopping = 1; }
+static int network_active;
 
-/* Return the length (zero is a valid ejected LUN), or -1 on error.
+/* Return the length (zero is a valid ejected LUN), or a negative error.
  * Never mistake a failed or truncated sysfs read for an ejection. */
 static int line(const char *path, char *buf, size_t size)
 {
 	int fd = open(path, O_RDONLY);
-	if (fd < 0) return -1;
+	if (fd < 0) return -errno;
 	ssize_t n = read(fd, buf, size);
 	close(fd);
 	if (n < 0 || (size_t)n == size) return -1;
@@ -68,7 +69,10 @@ static int launch(char *const args[], int async)
 	}
 	if (fd >= 0) close(fd);
 	if (pid < 0) return -1;
-	if (async) return 0;
+	if (async) {
+		network_active = 1;
+		return 0;
+	}
 	int status;
 	while (waitpid(pid, &status, 0) < 0)
 		if (errno != EINTR) return -1;
@@ -103,6 +107,7 @@ static void reap_network(void)
 {
 	int status;
 	pid_t pid;
+	if (!network_active) return;
 	while ((pid = waitpid(-1, &status, WNOHANG)) > 0) {
 		if (WIFSIGNALED(status))
 			printf("[bootsync] S40network pid %ld killed by signal %d\n",
@@ -111,6 +116,8 @@ static void reap_network(void)
 			printf("[bootsync] S40network pid %ld exited with status %d\n",
 			       (long)pid, WEXITSTATUS(status));
 	}
+	/* Zero means at least one worker is still running. Retry on EINTR. */
+	if (pid < 0 && errno == ECHILD) network_active = 0;
 }
 
 static int worker(const char *action, const char *mode, const char *generation)
@@ -153,13 +160,13 @@ static enum ownership ownership(void)
  * independent of signed-long arithmetic. */
 static int counter(const char *path, char *value)
 {
-	struct stat st;
-	if (stat(path, &st)) {
-		if (errno != ENOENT) return -1;
+	/* Check existence at open time. Read errors must not reset a counter. */
+	int n = line(path, value, 21);
+	if (n == -ENOENT) {
 		strcpy(value, "0");
 		return 0;
 	}
-	if (line(path, value, 21) <= 0 || value[strspn(value, "0123456789")]) return -1;
+	if (n <= 0 || value[strspn(value, "0123456789")]) return -1;
 	return 0;
 }
 

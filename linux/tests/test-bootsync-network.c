@@ -242,6 +242,18 @@ int main(void)
 	expect_text(path, "- 11\n");
 
 	traffic_test();
+	/* A single missing operstate sample must invalidate the previous
+	 * success. Reconnecting with the same ifindex still needs a request. */
+	write_text(ROOT "/run/wifi-txpower.done", "5 11\n");
+	if (unlink(ROOT "/sys/class/net/wlan0/operstate"))
+		fail("remove operstate");
+	network_tick();
+	expect_text(ROOT "/run/wifi-txpower.done", "- 11\n");
+	write_text(ROOT "/sys/class/net/wlan0/operstate", "up\n");
+	ticks(10);
+	expect_request(7, "apply", "wifi_txpower");
+	if (request_count != 8)
+		fail("unexpected reconnect request count");
 	puts("PASS: bootsync network watches");
 	return 0;
 }

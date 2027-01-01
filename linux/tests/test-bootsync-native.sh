@@ -23,12 +23,16 @@ cc=${CC:-cc}
 "$cc" $flags "$src/bootsyncd.c" "$src/network.c" -o daemon
 "$cc" $flags '-DROOT=".bootsync-network-test"' "$here/test-bootsync-network.c" "$src/network.c" -o network
 "$cc" $flags "$here/test-bootsync-drive.c" -o drive
+"$cc" $flags -I"$src" "$here/test-bootsync-idle.c" -o idle-test
 mkdir -p board/run board/tmp board/usr/sbin board/sys/class/udc \
 	board/sys/module/usb_f_mass_storage/parameters udc-device/udc/u/gadget/lun0
+mkdir -p idle/run idle/tmp idle/proc idle/sys/class/net/wlan0 \
+	idle/sys/module/usb_f_mass_storage/parameters
 "$cc" $flags "$src/txpower.c" -o txpower
 "$cc" $flags "$here/test-link-txpower.c" -o link-test
 ./link-test
 ./network
+./idle-test
 ./drive > drive.log
 cat drive.log
 grep -q "S40network pid .* exited with status 23" drive.log

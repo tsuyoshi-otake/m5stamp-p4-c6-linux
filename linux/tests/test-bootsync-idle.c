@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Count calls at the daemon boundary without ptrace or real-time sleeps. */
+#undef NDEBUG
+#include <assert.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+
+static unsigned int waits, counter_stats, counter_opens, link_opens;
+static void count_stat(const char *path);
+static void count_open(const char *path);
+
+#define ROOT "idle"
+#define main supervisor_main
+#define waitpid(...) (++waits, waitpid(__VA_ARGS__))
+#define stat(path, st) (count_stat(path), stat(path, st))
+#define fopen(path, mode) (count_open(path), fopen(path, mode))
+#define open(path, ...) (count_open(path), open(path, __VA_ARGS__))
+#include "bootsyncd.c"
+#include "network.c"
+#undef open
+#undef fopen
+#undef stat
+#undef waitpid
+#undef main
+
+static void count_stat(const char *path)
+{
+	if (!strcmp(path, SEQ) || !strcmp(path, RUN ".boot-request"))
+		counter_stats++;
+}
+
+static void count_open(const char *path)
+{
+	if (!strcmp(path, TXPW_OPERSTATE_PATH)) link_opens++;
+	if (!strcmp(path, SEQ) || !strcmp(path, RUN ".boot-request"))
+		counter_opens++;
+}
+
+static void put(const char *path, const char *s)
+{
+	FILE *f = fopen(path, "w");
+	assert(f && fputs(s, f) >= 0 && !fclose(f));
+}
+
+int main(void)
+{
+	struct drive d = {.seen = "2:1"};
+	struct stat st;
+	put(IMAGE, "test");
+	assert(!stat(IMAGE, &st));
+	d.observed = st.st_mtime;
+	put(SEQ, "2\n");
+	put(RUN ".boot-request", "1\n");
+	put(C6_OBS_PATH, "status=ok\n");
+	put(TXPW_OPERSTATE_PATH, "up\n");
+	put(TXPW_IFINDEX_PATH, "5\n");
+	put(TXPW_RUN_PATH, "11\n");
+	put(TXPW_DONE_PATH, "5 11\n");
+	for (int i = 0; i < 300; ++i) {
+		reap_network();
+		network_tick();
+		drive_tick(&d);
+	}
+	printf("300 idle ticks: waitpid=%u counter_stat=%u operstate_open=%u counter_open=%u\n",
+	       waits, counter_stats, link_opens, counter_opens);
+	return waits || counter_stats || link_opens != 300 || counter_opens != 600 || d.pending;
+}
