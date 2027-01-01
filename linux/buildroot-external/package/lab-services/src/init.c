@@ -333,7 +333,10 @@ int main(int argc, char **argv, char **envp)
 			syscall(SYS_rt_sigaction, sig, &dfl, NULL, sizeof(mask_t));
 	environment(envp);
 	reboot_kernel(LINUX_REBOOT_CMD_CAD_OFF);
-	chdir("/");
+	/* Best effort: inittab and every command use absolute paths, so
+	 * even a failed directory change must not prevent PID 1 starting. */
+	int cwd_result = chdir("/");
+	(void)cwd_result;
 	setsid();
 	sane_terminal();
 	struct table jobs;

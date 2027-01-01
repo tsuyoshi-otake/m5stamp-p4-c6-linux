@@ -41,7 +41,9 @@ static void warn(const char *message)
 		if (n >= 0) return;
 	}
 #endif
-	(void)write(2, message + 4, strlen(message + 4));
+	/* Last-resort diagnostic. A failed stderr cannot be logged again. */
+	ssize_t written = write(2, message + 4, strlen(message + 4));
+	(void)written;
 }
 #define WARN(msg) warn("<27>inetd: " msg "\n")
 
