@@ -7,6 +7,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 # Exercise the actual bFLT small-program stack list before a cross build.
 mkdir -p "$work/target/usr/lib/board"
+touch "$work/target/usr/lib/board/c6-recover"
 touch "$work/target/usr/lib/board/bootsyncd" "$work/target/usr/lib/board/link-txpower"
 sed -n '/for bin in usr\/lib\/board\/bootsyncd /,/^[[:space:]]*done$/p' \
 	"$here/../m3-lab/post-build.sh" > "$work/stacks"
@@ -18,6 +19,7 @@ sed -n '/for bin in usr\/lib\/board\/bootsyncd /,/^[[:space:]]*done$/p' \
 ) > "$work/applied"
 grep -Fx -- "-s 16384 $work/target/usr/lib/board/bootsyncd" "$work/applied"
 grep -Fx -- "-s 16384 $work/target/usr/lib/board/link-txpower" "$work/applied"
+grep -Fx -- "-s 16384 $work/target/usr/lib/board/c6-recover" "$work/applied"
 cd "$work"
 flags="-std=gnu11 -D_GNU_SOURCE -Wall -Wextra -Werror -Os"
 cc=${CC:-cc}
@@ -26,6 +28,11 @@ cc=${CC:-cc}
 "$cc" $flags "$here/test-bootsync-drive.c" -o drive
 "$cc" $flags -I"$src" "$here/test-bootsync-io.c" -o io-test
 "$cc" $flags -I"$src" "$here/test-bootsync-idle.c" -o idle-test
+"$cc" $flags "$src/c6-recover.c" "$src/c6-rebind.c" -o c6-recover
+"$cc" $flags -I"$src" "$here/test-c6-rebind.c" -o rebind-test
+./rebind-test
+"$cc" $flags -I"$src" "$here/test-c6-resume.c" -o resume-test
+./resume-test
 mkdir -p board/run board/tmp board/usr/sbin board/sys/class/udc \
 	board/sys/module/usb_f_mass_storage/parameters udc-device/udc/u/gadget/lun0
 mkdir -p idle/run idle/tmp idle/proc idle/sys/class/net/wlan0 \

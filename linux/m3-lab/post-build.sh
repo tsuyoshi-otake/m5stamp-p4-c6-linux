@@ -236,7 +236,7 @@ if [ -x "${FLTHDR}" ]; then
 		fi
 	done
 	# Small helpers only need BusyBox's floor.
-	for bin in usr/lib/board/bootsyncd usr/lib/board/link-txpower \
+	for bin in usr/lib/board/bootsyncd usr/lib/board/link-txpower usr/lib/board/c6-recover \
 		usr/sbin/respawn usr/sbin/console-wait usr/sbin/mdnsd usr/sbin/run-system \
 		usr/bin/wifi-qr usr/bin/touch-dots usr/bin/m5-key \
 		usr/bin/hci-scan usr/bin/hci-adv \

@@ -6,12 +6,6 @@
 # wpa_supplicant was stopped.  The hush bug fixed in #41 had kept "set -e" off
 # on every run but the first anyway.
 
-# Parsing helpers: tolerate a UTF-8 BOM, CRLF, spaces around "=" and comments.
-# $3 is optional sed commands applied to the value.  Keep this one process:
-# BusyBox is not shared text on NOMMU, so every pipeline stage costs another
-# ~0.5 MB copy, and the old sed|sed|head (plus |tr) ran first-boot S40 out of
-# memory ("Allocation of length 507904 ... failed").
-
 # NOMMU reserve gate (#50 round 4): a restart started from the console or an
 # SSH session is marked "user" by the pool's ctty/dropbear ancestry rule, and
 # every helper it execs (udhcpc, ifconfig, wpa_*) inherits the mark and can be
@@ -22,19 +16,6 @@
 if [ -z "${ES_SYSMARK:-}" ] && [ -x /usr/sbin/run-system ]; then
 	ES_SYSMARK=1 exec /usr/sbin/run-system "$0" "$@"
 fi
-
-# A command substitution reloads hush on NOMMU. Generate these bytes
-# once per invocation, outside the per-key substitutions.
-cfg_markers=$(printf '\r.\357\273\277')
-cfg_cr=${cfg_markers%%.*}
-cfg_bom=${cfg_markers#*.}
-conf_get() {
-	sed -n -e "1s/^$cfg_bom//" -e "s/$cfg_cr\$//" \
-		-e "/^[[:blank:]]*$1[[:blank:]]*=/{s/^[[:blank:]]*$1[[:blank:]]*=[[:blank:]]*//;${3:-}p;q;}" "$2" 2>/dev/null
-}
-
-UNQUOTE='s/^"//;s/"[ 	]*$//;'
-NOSPACE='s/ //g;'
 
 # sleep is not a NOFORK applet, so waiting with it in a loop is a vfork+exec
 # (~480 KB on NOMMU) every second (#40).  Like bootsync's tick(): read -t on
@@ -79,56 +60,6 @@ proc_running() {
 		c=""
 		read -r c < "$f" 2>/dev/null || continue
 		[ "$c" = "$1" ] && return 0
-	done
-	return 1
-}
-
-# S85's "restart" is a no-op while inetd runs (its restart() only starts a
-# missing inetd), so skip the ~480 KB script exec in the common case; when
-# inetd did die (e.g. OOM) it is still restarted (#40).
-ssh_restart() {
-	proc_running inetd && return 0
-	[ -x /etc/init.d/S85ssh ] && /etc/init.d/S85ssh restart &
-}
-
-# update-status is written so its "exit" returns to a sourcing
-# caller; sourcing keeps the update inside this shell instead of spending
-# another ~480 KB hush copy on it (#40).  Same shape as the udhcpc hook.
-net_status() {
-	[ -x /usr/sbin/update-status ] || return 0
-	. /usr/sbin/update-status
-}
-
-conf_ssid() {
-	conf_get ssid "$1" "$UNQUOTE"
-}
-
-# DHCP failed: do not invent a lab address or claim to be connected.
-dhcp_failed() {
-	local ssid=$(conf_ssid "$CONF")
-	echo "M3-lab: DHCP failed"
-	ifconfig wlan0 2>/dev/null || true
-	net_status "DHCP_FAILED" "none" "none" "none" "${ssid:-none}" "sta"
-	return 0
-}
-
-
-# Run udhcpc and wait for an address.  NOMMU BusyBox re-execs and daemonizes
-# udhcpc unless -f is given, so the parent returns 0 before any lease exists.
-# With -f in a background job the client keeps running and renews the lease.
-run_dhcp() {
-	udhcpc -f -i wlan0 -t 5 -T 3 >/dev/null 2>&1 &
-	n=0
-	while [ "$n" -lt 30 ]; do
-		# One exec, not three: the old ifconfig|grep|grep pipeline ran
-		# three ~480 KB BusyBox copies per second of wait (#40).
-		o=$(ifconfig wlan0 2>/dev/null)
-		case "$o" in
-		*"inet addr:0.0.0.0"*) ;;
-		*"inet addr:"*) return 0 ;;
-		esac
-		n=$((n + 1))
-		net_tick 1
 	done
 	return 1
 }
@@ -186,6 +117,316 @@ wpa_alive() {
 	p=""
 	read -r p 2>/dev/null < "$WPA_PID" || return 1
 	[ -n "$p" ] && kill -0 "$p" 2>/dev/null
+}
+
+# udhcpd runs in the foreground under respawn (#29): it comes back
+# if it dies, and -f keeps NOMMU udhcpd from re-execing itself as a daemon.
+UDHCPD_SUP=/run/.es-udhcpd-sup
+stop_udhcpd() {
+	stop_sup "$UDHCPD_SUP"
+	sig_if_running udhcpd TERM
+}
+
+C6_OBS=${C6_OBS:-/proc/esp32_sdio_h2c_obs}
+
+# The first line of the driver's observation node is the result of a live
+# CMD52 read of the C6.  0 = the C6 answers, 1 = it does not (or the sdio
+# function is gone), 2 = no node: the driver is not loaded.
+c6_link_ok() {
+	[ -e "$C6_OBS" ] || return 2
+	l=""
+	read -r l 2>/dev/null < "$C6_OBS" || return 1
+	[ "$l" = "status=ok" ]
+}
+
+# One apply/reload at a time (#39): a second requester appends its keys to
+# /run/.netapply.pending and returns; the lock holder drains the file when
+# it finishes.  The lock is an mkdir (atomic in hush); a holder killed
+# mid-run leaves a stale lock, so a requester whose mkdir fails checks the
+# recorded PID and steals the lock when that process is gone.  /run is
+# tmpfs, so a reboot clears both files.
+NET_LOCK=/run/.netapply.lock
+NET_PENDING=/run/.netapply.pending
+
+# Finished applies are counted in NET_DONE, with builtins only.  "m5-config
+# set" waits for the count to move before it returns: while an apply runs,
+# the next program to start is the one the kernel refuses its memory, so
+# the caller must not get the prompt back before the change is live.
+# (bootsyncd moves the same count for a save that has nothing to apply.)
+NET_DONE=/run/.netapply.done
+
+net_done() {
+	_nd=0
+	[ -f "$NET_DONE" ] && read -r _nd < "$NET_DONE" 2>/dev/null
+	case "$_nd" in ''|*[!0-9]*) _nd=0 ;; esac
+	echo $((_nd + 1)) > "$NET_DONE" 2>/dev/null || true
+}
+
+net_claim() {
+	if mkdir "$NET_LOCK" 2>/dev/null; then
+		if echo $$ > "$NET_LOCK/pid"; then return 0; fi
+		rm -rf "$NET_LOCK"
+	fi
+	return 1
+}
+
+# Never remove a successor's lock.  In particular, a stale-owner recovery
+# may create a new owner between another process's final queue check and
+# its cleanup path.
+net_owns() {
+	_net_owner=""
+	read -r _net_owner 2>/dev/null < "$NET_LOCK/pid" || true
+	[ "$_net_owner" = "$$" ]
+}
+net_unlock() {
+	net_owns && rm -rf "$NET_LOCK"
+}
+
+net_acquire() {
+	_net_guard="$NET_LOCK.guard"
+	# The guard is held for a few builtins only, so a contender retries
+	# briefly instead of reporting a free lock as busy.  A guard that
+	# outlasts the retries was abandoned (its holder was killed).
+	_net_try=0
+	until mkdir "$_net_guard" 2>/dev/null; do
+		_net_try=$((_net_try + 1))
+		[ "$_net_try" -lt 20 ] || return 1
+	done
+	_net_claimed=1
+	if [ ! -d /run/.c6-stock.lock ]; then
+		if net_claim; then
+			_net_claimed=0
+		else
+			p=""
+			read -r p 2>/dev/null < "$NET_LOCK/pid" || true
+			case "$p" in
+				''|0|0*|*[!0-9]*) ;;
+				*) if ! kill -0 "$p" 2>/dev/null; then
+					rm -rf "$NET_LOCK"
+					net_claim && _net_claimed=0
+				fi ;;
+			esac
+		fi
+	fi
+	# A failed guard cleanup is safe but prevents subsequent acquisitions.
+	rmdir "$_net_guard" 2>/dev/null || true
+	return "$_net_claimed"
+}
+
+net_queued() {
+	for q in "$NET_PENDING" "$NET_PENDING".req.*; do
+		[ -s "$q" ] && return 0
+	done
+	return 1
+}
+
+net_apply() {
+	# Publish only complete requests. A new writer never opens a file
+	# already being drained, even when it arrives during net_dispatch.
+	[ "$#" -gt 0 ] || return 0
+	ns=0
+	while [ -e "$NET_PENDING.req.$$.$ns" ]; do ns=$((ns + 1)); done
+	if ! echo "$*" > "$NET_PENDING.tmp.$$" ||
+	   ! mv -f "$NET_PENDING.tmp.$$" "$NET_PENDING.req.$$.$ns"; then
+		echo "cannot queue network settings" >&2
+		net_note "M3-lab: cannot queue network settings"
+		return 1
+	fi
+	# The holder may already be past its last pending check; retry once so a
+	# just-released lock is picked up instead of stranding our queued keys.
+	if ! net_acquire; then
+		net_tick 1
+		if ! net_acquire; then
+			# Not silent: with an abandoned guard nothing would ever
+			# drain the queue, and only a reboot clears it.
+			if [ -d "$NET_LOCK.guard" ] && [ ! -d "$NET_LOCK" ]; then
+				net_note "M3-lab: network apply blocked by an abandoned lock guard ($NET_LOCK.guard); reboot to clear it"
+				return 1
+			fi
+			return 0
+		fi
+	fi
+	net_drain
+}
+
+# Drain the queued requests and give the lock back.  The caller holds it.
+net_drain() {
+	rounds=0
+	while :; do
+		passes=0
+		while net_queued && [ "$passes" -lt 5 ]; do
+			# The early C6 path can finish a quiet queue here. Return
+			# with the lock held if any batch still needs dispatch.
+			if [ "${net_defer:-0}" = 1 ]; then net_held=1; return 0; fi
+			passes=$((passes + 1))
+			set -- "$NET_PENDING" "$NET_PENDING".req.*
+			reqs=""
+			for q do
+				[ -s "$q" ] || continue
+				while IFS= read -r l || [ -n "$l" ]; do
+					reqs="$reqs $l"
+				done < "$q"
+			done
+			net_dispatch $reqs || {
+				net_note "M3-lab: network apply failed while draining queued settings"
+				net_unlock
+				return 1
+			}
+			rm -f "$@" || {
+				net_note "M3-lab: could not retire drained network settings"
+				net_unlock
+				return 1
+			}
+		done
+		net_unlock
+		net_done
+		# A request written between the last drain and the unlock had no
+		# holder to drain it; pick it up ourselves.  If another requester
+		# already holds the lock it drains the file instead.
+		net_queued || break
+		rounds=$((rounds + 1))
+		[ "$rounds" -ge 4 ] && break
+		net_acquire || break
+	done
+	return 0
+}
+
+[ -p "$NET_TICK_FIFO" ] || mkfifo -m 600 "$NET_TICK_FIFO" 2>/dev/null || true
+
+# The common link-watch request is the only item in the queue. Run it
+# before hush allocates parse trees for the full Wi-Fi configuration.
+# Use the same queue, lock and completion counter as all other requests.
+C6_WORKER=/usr/lib/board/c6-recover
+C6_REQUEST=$NET_PENDING.req.$$.0
+
+c6_single() {
+	[ ! -s "$NET_PENDING" ] || return 1
+	set -- "$NET_PENDING".req.*
+	[ "$#" = 1 ] && [ "$1" = "$C6_REQUEST" ] && [ -s "$1" ]
+}
+
+c6_begin() {
+	c6_link_ok
+	case "$?" in
+		0) net_note "M3-lab: C6 link answers again; no re-init"; return ;;
+		2) net_note "M3-lab: no C6 driver loaded; no re-init"; return ;;
+	esac
+	net_note "M3-lab: C6 link is dead; re-initialising the C6"
+	stop_udhcpd
+	sig_if_running udhcpc TERM
+	# As in c6_reinit, sample again immediately before stopping WPA.
+	# If the radio now answers, rebind with a pulse on the first try.
+	c6_was=alive
+	c6_link_ok
+	[ "$?" -eq 1 ] && c6_was=dead
+	stop_wpa
+	ifconfig wlan0 down 2>/dev/null || true
+	# A successful exec clears EXIT. Keep the request on launch failure.
+	trap net_unlock EXIT
+	exec "$C6_WORKER" "$c6_was"
+}
+
+# Ignore inherited state. Only this process can own its request across exec.
+net_defer=1
+net_held=0
+c6_result=
+if [ "$#" = 2 ] && [ "$1" = apply ] && [ "$2" = c6link ] &&
+   [ -x "$C6_WORKER" ] && [ -d /sys/class/net ] &&
+   [ -e /sys/bus/platform/drivers/dw_mmc/bind ] &&
+   [ -e /sys/bus/platform/devices/50083000.mmc ] &&
+   [ -z "${C6_MMC_DRV:-}${C6_MMC_HOST:-}${C6_MODEL_FILE:-}${C6_LOG:-}" ] &&
+   [ "$C6_OBS" = /proc/esp32_sdio_h2c_obs ]; then
+	net_apply c6link || exit 1
+	[ "$net_held" = 1 ] || exit 0
+	if c6_single && net_owns; then
+		c6_begin
+		c6_result=skip
+	fi
+elif [ "${1:-}" = --c6-finish ]; then
+	[ "$#" = 2 ] && net_owns && [ -s "$C6_REQUEST" ] || exit 1
+	read -r original < "$C6_REQUEST" && [ "$original" = c6link ] || exit 1
+	case "${2:-}" in
+		failed) net_note "M3-lab: C6 re-init failed; the link watch asks again later" ;;
+		spontaneous|rebound) ;;
+		*) exit 1 ;;
+	esac
+	c6_result=$2
+	net_held=1
+fi
+
+# Retire only our file. New requests are drained under the same PID,
+# before net_done wakes a settings client. On success reload Wi-Fi first.
+if [ "$c6_result" = failed ] || [ "$c6_result" = skip ]; then
+	net_owns || exit 1
+	rm -f "$C6_REQUEST" || { net_unlock; exit 1; }
+	net_held=0
+	net_drain || exit 1
+	[ "$net_held" = 1 ] || exit 0
+fi
+net_defer=0
+
+# Parsing helpers accept a UTF-8 BOM, CRLF, spaces around "=" and
+# comments. Use one sed process for each query to limit NOMMU copies.
+# Generate these bytes once, outside the per-key substitutions.
+cfg_markers=$(printf '\r.\357\273\277')
+cfg_cr=${cfg_markers%%.*}
+cfg_bom=${cfg_markers#*.}
+conf_get() {
+	sed -n -e "1s/^$cfg_bom//" -e "s/$cfg_cr\$//" \
+		-e "/^[[:blank:]]*$1[[:blank:]]*=/{s/^[[:blank:]]*$1[[:blank:]]*=[[:blank:]]*//;${3:-}p;q;}" "$2" 2>/dev/null
+}
+
+UNQUOTE='s/^"//;s/"[ 	]*$//;'
+NOSPACE='s/ //g;'
+
+# S85's "restart" is a no-op while inetd runs (its restart() only starts a
+# missing inetd), so skip the ~480 KB script exec in the common case; when
+# inetd did die (e.g. OOM) it is still restarted (#40).
+ssh_restart() {
+	proc_running inetd && return 0
+	[ -x /etc/init.d/S85ssh ] && /etc/init.d/S85ssh restart &
+}
+
+# update-status is written so its "exit" returns to a sourcing
+# caller; sourcing keeps the update inside this shell instead of spending
+# another ~480 KB hush copy on it (#40).  Same shape as the udhcpc hook.
+net_status() {
+	[ -x /usr/sbin/update-status ] || return 0
+	. /usr/sbin/update-status
+}
+
+conf_ssid() {
+	conf_get ssid "$1" "$UNQUOTE"
+}
+
+# DHCP failed: do not invent a lab address or claim to be connected.
+dhcp_failed() {
+	local ssid=$(conf_ssid "$CONF")
+	echo "M3-lab: DHCP failed"
+	ifconfig wlan0 2>/dev/null || true
+	net_status "DHCP_FAILED" "none" "none" "none" "${ssid:-none}" "sta"
+	return 0
+}
+
+
+# Run udhcpc and wait for an address.  NOMMU BusyBox re-execs and daemonizes
+# udhcpc unless -f is given, so the parent returns 0 before any lease exists.
+# With -f in a background job the client keeps running and renews the lease.
+run_dhcp() {
+	udhcpc -f -i wlan0 -t 5 -T 3 >/dev/null 2>&1 &
+	n=0
+	while [ "$n" -lt 30 ]; do
+		# One exec, not three: the old ifconfig|grep|grep pipeline ran
+		# three ~480 KB BusyBox copies per second of wait (#40).
+		o=$(ifconfig wlan0 2>/dev/null)
+		case "$o" in
+		*"inet addr:0.0.0.0"*) ;;
+		*"inet addr:"*) return 0 ;;
+		esac
+		n=$((n + 1))
+		net_tick 1
+	done
+	return 1
 }
 
 # `iw dev wlan0 link` says "Connected" once the C6 has associated, before the
@@ -703,14 +944,6 @@ ap_subnet() {
 	fi
 }
 
-# udhcpd runs in the foreground under respawn (#29): it comes back
-# if it dies, and -f keeps NOMMU udhcpd from re-execing itself as a daemon.
-UDHCPD_SUP=/run/.es-udhcpd-sup
-stop_udhcpd() {
-	stop_sup "$UDHCPD_SUP"
-	sig_if_running udhcpd TERM
-}
-
 # Called only by the C6 watcher after it observed AP_DHCP_FAILED twice. The
 # apply lock is held by net_dispatch, so recheck the same AP before changing
 # its display state. No restart belongs in this status-only path.
@@ -849,20 +1082,7 @@ c6_reset_pulse() {
 # before: unbinding makes the driver ask the C6 to restart, so its
 # report would say nothing.
 #
-# C6_MMC_DRV / C6_MMC_HOST override the driver directory and the device
-# name, C6_OBS the observation node, for tests.
-C6_OBS=${C6_OBS:-/proc/esp32_sdio_h2c_obs}
-
-# The first line of the driver's observation node is the result of a live
-# CMD52 read of the C6.  0 = the C6 answers, 1 = it does not (or the sdio
-# function is gone), 2 = no node: the driver is not loaded.
-c6_link_ok() {
-	[ -e "$C6_OBS" ] || return 2
-	l=""
-	read -r l 2>/dev/null < "$C6_OBS" || return 1
-	[ "$l" = "status=ok" ]
-}
-
+# C6_MMC_DRV / C6_MMC_HOST override the driver and device for tests.
 # Probe registration only. An unassociated interface is still present.
 # Avoid loading ifconfig on every poll while the C6 is coming back.
 wlan_present() {
@@ -1156,6 +1376,33 @@ start() {
 	echo "M3-lab: wlan0 did not appear"
 }
 
+# start and stop hold the lock too, so an apply that arrives meanwhile only
+# queues its keys.  Hand the lock on to them instead of stranding them.
+net_release() {
+	trap - EXIT
+	if net_queued; then
+		net_drain
+	else
+		net_unlock
+	fi
+}
+
+# Ordinary boot does not need to parse the live reconfiguration
+# handlers. Keep the lock if a writer arrived during start.
+if [ "${1:-start}" = start ]; then
+	net_acquire || exit 1
+	trap net_unlock EXIT
+	# This script replaces Buildroot's S40network, whose "ifup -a" was
+	# the only thing bringing up lo: without it 127.0.0.1 is missing
+	# and a bind or connect to localhost fails with EADDRNOTAVAIL.
+	ifconfig lo 127.0.0.1 netmask 255.0.0.0 up 2>/dev/null || true
+	start
+	net_defer=1
+	net_release || exit 1
+	[ "$net_held" = 1 ] || exit 0
+	net_defer=0
+fi
+
 # The existing full restart, shared by "reload"/"restart" and by apply for
 # wifi_mode or anything without a targeted handler (#39).
 net_reload_seq() {
@@ -1223,80 +1470,6 @@ apply_wpa_hup() {
 	fi
 	net_note "M3-lab: Wi-Fi settings applied without a restart (wpa_supplicant reloaded)"
 	return 0
-}
-
-# One apply/reload at a time (#39): a second requester appends its keys to
-# /run/.netapply.pending and returns; the lock holder drains the file when
-# it finishes.  The lock is an mkdir (atomic in hush); a holder killed
-# mid-run leaves a stale lock, so a requester whose mkdir fails checks the
-# recorded PID and steals the lock when that process is gone.  /run is
-# tmpfs, so a reboot clears both files.
-NET_LOCK=/run/.netapply.lock
-NET_PENDING=/run/.netapply.pending
-
-# Finished applies are counted in NET_DONE, with builtins only.  "m5-config
-# set" waits for the count to move before it returns: while an apply runs,
-# the next program to start is the one the kernel refuses its memory, so
-# the caller must not get the prompt back before the change is live.
-# (bootsyncd moves the same count for a save that has nothing to apply.)
-NET_DONE=/run/.netapply.done
-
-net_done() {
-	_nd=0
-	[ -f "$NET_DONE" ] && read -r _nd < "$NET_DONE" 2>/dev/null
-	case "$_nd" in ''|*[!0-9]*) _nd=0 ;; esac
-	echo $((_nd + 1)) > "$NET_DONE" 2>/dev/null || true
-}
-
-net_claim() {
-	if mkdir "$NET_LOCK" 2>/dev/null; then
-		if echo $$ > "$NET_LOCK/pid"; then return 0; fi
-		rm -rf "$NET_LOCK"
-	fi
-	return 1
-}
-
-# Never remove a successor's lock.  In particular, a stale-owner recovery
-# may create a new owner between another process's final queue check and
-# its cleanup path.
-net_owns() {
-	_net_owner=""
-	read -r _net_owner 2>/dev/null < "$NET_LOCK/pid" || true
-	[ "$_net_owner" = "$$" ]
-}
-net_unlock() {
-	net_owns && rm -rf "$NET_LOCK"
-}
-
-net_acquire() {
-	_net_guard="$NET_LOCK.guard"
-	# The guard is held for a few builtins only, so a contender retries
-	# briefly instead of reporting a free lock as busy.  A guard that
-	# outlasts the retries was abandoned (its holder was killed).
-	_net_try=0
-	until mkdir "$_net_guard" 2>/dev/null; do
-		_net_try=$((_net_try + 1))
-		[ "$_net_try" -lt 20 ] || return 1
-	done
-	_net_claimed=1
-	if [ ! -d /run/.c6-stock.lock ]; then
-		if net_claim; then
-			_net_claimed=0
-		else
-			p=""
-			read -r p 2>/dev/null < "$NET_LOCK/pid" || true
-			case "$p" in
-				''|0|0*|*[!0-9]*) ;;
-				*) if ! kill -0 "$p" 2>/dev/null; then
-					rm -rf "$NET_LOCK"
-					net_claim && _net_claimed=0
-				fi ;;
-			esac
-		fi
-	fi
-	# A failed guard cleanup is safe but prevents subsequent acquisitions.
-	rmdir "$_net_guard" 2>/dev/null || true
-	return "$_net_claimed"
 }
 
 # Run the actions for one batch of queued request tokens.  Unknown keys are
@@ -1453,104 +1626,23 @@ net_dispatch() {
 	return 0
 }
 
-net_queued() {
-	for q in "$NET_PENDING" "$NET_PENDING".req.*; do
-		[ -s "$q" ] && return 0
-	done
-	return 1
-}
-
-net_apply() {
-	# Publish only complete requests. A new writer never opens a file
-	# already being drained, even when it arrives during net_dispatch.
-	[ "$#" -gt 0 ] || return 0
-	ns=0
-	while [ -e "$NET_PENDING.req.$$.$ns" ]; do ns=$((ns + 1)); done
-	if ! echo "$*" > "$NET_PENDING.tmp.$$" ||
-	   ! mv -f "$NET_PENDING.tmp.$$" "$NET_PENDING.req.$$.$ns"; then
-		echo "cannot queue network settings" >&2
-		net_note "M3-lab: cannot queue network settings"
-		return 1
-	fi
-	# The holder may already be past its last pending check; retry once so a
-	# just-released lock is picked up instead of stranding our queued keys.
-	if ! net_acquire; then
-		net_tick 1
-		if ! net_acquire; then
-			# Not silent: with an abandoned guard nothing would ever
-			# drain the queue, and only a reboot clears it.
-			if [ -d "$NET_LOCK.guard" ] && [ ! -d "$NET_LOCK" ]; then
-				net_note "M3-lab: network apply blocked by an abandoned lock guard ($NET_LOCK.guard); reboot to clear it"
-				return 1
+if [ "$net_held" = 1 ]; then
+	net_owns || exit 1
+	case "$c6_result" in
+		spontaneous|rebound)
+			if [ "$c6_result" = spontaneous ]; then
+				c=$(dmesg | sed -n '/print_reset_reason: /{s/.*print_reset_reason: //;h;};${g;p;}')
+				net_note "M3-lab: C6 answers again without a reset pulse; its last reset cause: ${c:-unknown}"
 			fi
-			return 0
-		fi
-	fi
+			net_reload_seq
+			rm -f "$C6_REQUEST" || { net_unlock; exit 1; }
+			;;
+	esac
 	net_drain
-}
-
-# Drain the queued requests and give the lock back.  The caller holds it.
-net_drain() {
-	rounds=0
-	while :; do
-		passes=0
-		while net_queued && [ "$passes" -lt 5 ]; do
-			passes=$((passes + 1))
-			set -- "$NET_PENDING" "$NET_PENDING".req.*
-			reqs=""
-			for q do
-				[ -s "$q" ] || continue
-				while IFS= read -r l || [ -n "$l" ]; do
-					reqs="$reqs $l"
-				done < "$q"
-			done
-			net_dispatch $reqs || {
-				net_note "M3-lab: network apply failed while draining queued settings"
-				net_unlock
-				return 1
-			}
-			rm -f "$@" || {
-				net_note "M3-lab: could not retire drained network settings"
-				net_unlock
-				return 1
-			}
-		done
-		net_unlock
-		net_done
-		# A request written between the last drain and the unlock had no
-		# holder to drain it; pick it up ourselves.  If another requester
-		# already holds the lock it drains the file instead.
-		net_queued || break
-		rounds=$((rounds + 1))
-		[ "$rounds" -ge 4 ] && break
-		net_acquire || break
-	done
-	return 0
-}
-
-# start and stop hold the lock too, so an apply that arrives meanwhile only
-# queues its keys.  Hand the lock on to them instead of stranding them.
-net_release() {
-	trap - EXIT
-	if net_queued; then
-		net_drain
-	else
-		net_unlock
-	fi
-}
-
-[ -p "$NET_TICK_FIFO" ] || mkfifo -m 600 "$NET_TICK_FIFO" 2>/dev/null || true
+	exit $?
+fi
 
 case "${1:-start}" in
-	start)
-		net_acquire || exit 1
-		trap net_unlock EXIT
-		# This script replaces Buildroot's S40network, whose "ifup -a" was
-		# the only thing bringing up lo: without it 127.0.0.1 is missing
-		# and a bind or connect to localhost fails with EADDRNOTAVAIL.
-		ifconfig lo 127.0.0.1 netmask 255.0.0.0 up 2>/dev/null || true
-		start
-		net_release ;;
 	stop)
 		net_acquire || exit 1
 		trap net_unlock EXIT
