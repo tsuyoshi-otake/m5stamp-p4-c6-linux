@@ -18,6 +18,10 @@ statline 2 kthreadd 0
 statline 3 'private ) process' 4096
 statline "$$" sh 16384
 echo 'secret-argument' > proc/3/cmdline
+echo 'se.sum_exec_runtime : private' > proc/3/sched
+echo 'nr_switches : 1' >> proc/3/sched
+echo 'se.sum_exec_runtime : 2.123456' > proc/1/sched
+echo 'nr_switches : 11' >> proc/1/sched
 counters() {
 	echo "$1.00 8.00" > proc/uptime
 	{
@@ -36,6 +40,7 @@ if [ -z "${REAL_FIFO:-}" ]; then
 	sleep() {
 		[ "$1" = 60 ] || exit 1
 		counters 64 12800 29 32768
+		printf 'nr_switches : 15\nse.sum_exec_runtime : 2.923456\n' > proc/1/sched
 		mkdir -p sys/class/net/wlan0
 		echo 2 > sys/class/net/wlan0/ifindex
 	}
@@ -44,6 +49,9 @@ fi
 SH
 sh fixture 0 60 > out
 grep -q 'wait sleep-fallback$' out
+grep -Fxq 'IDLE before sched 1 (init) 2.123456 11' out
+grep -Fxq 'IDLE after sched 1 (init) 2.923456 15' out
+[ "$(grep -c ' sched ' out)" = 2 ]
 grep -qx 'IDLE before uptime 4.00 8.00' out
 grep -qx 'IDLE after uptime 64.00 8.00' out
 grep -qx 'IDLE before cpu 1 0 2 800 0 0 0 0 0 0' out
@@ -68,6 +76,7 @@ for bad in -1 0 foo 90000; do
 done
 if MISSING=1 sh fixture 0 60 > out 2>&1; then exit 1; fi
 if grep -q IDLE_SAMPLE_COMPLETE out; then exit 1; fi
+rm -f proc/1/sched proc/3/sched
 if command -v bash >/dev/null; then
 	REAL_FIFO=1 bash fixture 0 1 > out
 	grep -q 'wait fifo$' out

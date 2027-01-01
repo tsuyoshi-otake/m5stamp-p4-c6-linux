@@ -29,6 +29,28 @@ pause() {
 	fi
 }
 
+# /proc/stat can report zero busy ticks even when a daemon wakes often.
+# Collect per-task scheduler time in ms outside the system-wide interval.
+# Omit this optional row on kernels that do not expose the fields.
+scheduler() {
+	local metric delim value runtime switches
+	[ -r "/proc/$1/sched" ] || return 0
+	runtime= switches=
+	while read -r metric delim value; do
+		case "$metric" in
+			se.sum_exec_runtime) runtime=$value ;;
+			nr_switches) switches=$value ;;
+		esac
+		if [ -n "$runtime" ] && [ -n "$switches" ]; then
+			case "$runtime" in *[!0-9.]*) return 0 ;; esac
+			number "$switches" || return 0
+			echo "IDLE $phase sched $1 $2 $runtime $switches"
+			break
+		fi
+	done < "/proc/$1/sched" 2>/dev/null || :
+	return 0
+}
+
 # Never print cmdline, environment, or arbitrary process names. Ignore
 # kernel threads. Scan outside the CPU interval. Field 23 is vsize in
 # bytes; RSS is zero on this NOMMU build. The pool adjustment is an
@@ -56,6 +78,7 @@ memory() {
 		if [ "$pid" = "$$" ]; then own=$size; name='(probe)'; fi
 		sum=$((sum+size))
 		echo "IDLE $phase process $pid $name $size"
+		if [ "$pid" != "$$" ]; then scheduler "$pid" "$name"; fi
 	done
 	[ "$own" -gt 0 ] || fail 'missing probe vsize'
 	used=
