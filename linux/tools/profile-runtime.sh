@@ -1,5 +1,6 @@
 #!/bin/sh
 # On the board or in a P4 Linux guest: sh /tmp/profile-runtime.sh
+# For the drive import helpers, use sh /tmp/profile-runtime.sh sync
 # For settings, use sh /tmp/profile-runtime.sh settings /tmp/fixture.txt
 # Never invoke a service or touch the live configuration or watchdog.
 set -e
@@ -74,6 +75,78 @@ sample_memory() {
 		worker=
 	done
 }
+
+# Compare the installed save helpers with synthetic files on tmpfs. No
+# device, live configuration, trigger, mount or flash writes are needed.
+if [ "${1:-}" = sync ]; then
+	worker_script=/usr/sbin/bootsyncd
+	autorun_lib=/usr/lib/board/autorun.sh
+	sed -n '/^cfg_norm()/,/^}/p; /^cfg_value()/,/^}/p; /^net_changed_keys()/,/^}/p; /^stage_files()/,/^}/p' "$worker_script" > "$dir/source"
+	sed "s|/run/.bootsync-cfg-|$dir/.bootsync-cfg-|g" "$dir/source" > "$dir/lib"
+	. "$dir/lib"
+	if ! command -v stage_files >/dev/null; then
+		# Older versions inlined the staging loop in import_snapshot.
+		echo 'stage_files() {' > "$dir/old"
+		sed -n '/^	VALID=1$/,/^	RESET=0$/p' "$worker_script" >> "$dir/old"
+		echo 'test "$VALID" = 1' >> "$dir/old"
+		echo '}' >> "$dir/old"
+		. "$dir/old"
+	fi
+	log() { echo "$*" >&2; }
+	MNT_POINT=$dir/input
+	STAGE=$dir/stage
+	mkdir "$MNT_POINT" "$STAGE"
+	for name in wpa_supplicant.conf credentials.txt authorized_keys root_authorized_keys ble-bonds.dat; do
+		echo fixture > "$MNT_POINT/$name"
+	done
+	cat > "$dir/before" <<'EOF'
+hostname=board
+wifi_mode=sta
+wifi_ssid=home
+wifi_pmf=1
+wifi_ap_prefix=27
+channel=6
+country=JP
+wifi_txpower=11
+ntp_server=none
+debug=0
+sdio_mhz=5
+watchdog=1
+deepsleep=yes
+lp_core=always
+lp_program=sample.bin
+lp_period=1s
+brightness=80
+auto_reboot=no
+EOF
+	sed 's/^channel=6/channel=11/; /^debug=/d' "$dir/before" > "$dir/after"
+	printf 'text_color=amber\n' >> "$dir/after"
+	cp "$dir/after" "$MNT_POINT/config.txt"
+	printf 'autorun=sample.py\nautorun_restart=yes\n' > "$dir/run"
+	cat "$dir/before" >> "$dir/run"
+	diff_keys() {
+		net_changed_keys "$dir/after" "$dir/before" &&
+			[ "$CHANGED_KEYS" = " channel debug text_color" ]
+	}
+	reboot_option() { cfg_value "$dir/before" auto_reboot && [ "$CFG_VALUE" = no ]; }
+	autorun_options() {
+		. "$autorun_lib"
+		autorun_config "$dir/run"
+		[ "$AUTORUN_MODE" = sample.py ] && [ "$AUTORUN_RESTART" = 1 ]
+	}
+	for round in 1 2 3; do
+		run diff_keys 5
+		run stage_files 5
+		run reboot_option 5
+		run autorun_options 5
+	done
+	for name in wpa_supplicant.conf config.txt credentials.txt authorized_keys root_authorized_keys ble-bonds.dat; do
+		cmp "$MNT_POINT/$name" "$STAGE/$name"
+	done
+	sample_memory 3 diff_keys stage_files reboot_option autorun_options
+	echo 'PASS sync'
+	exit 0
+fi
 
 # Pass a non-secret test copy of config.txt. The three menus run their
 # actual data lookups with drawing and keyboard input stubbed out.

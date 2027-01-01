@@ -115,88 +115,78 @@ apply_done() {
 	echo $((_ad + 1)) > "$APPLY_DONE" 2>/dev/null || true
 }
 
-# config.txt diffing (#39): normalise both files the way S40network's
-# conf_get reads them -- UTF-8 BOM on line 1, CRs, leading blanks, comments
-# and blank lines dropped, blanks around "=" collapsed -- into key=value
-# lines.  autorun* keys are left out of NET_KEYS; the program restart is
-# handled separately.  One sed per file; the comparison is shell builtins
-# only, because every external command is a ~480 KB exec on this NOMMU board.
-cfg_norm() {
-	bom=$(printf '\357\273\277')
-	cr=$(printf '\r')
-	sed -n -e "1s/^$bom//" -e "s/$cr\$//" \
-		-e "s/^[[:blank:]]*//" \
-		-e "/^#/d" -e "/^$/d" -e "/=/!d" \
-		-e "s/[[:blank:]]*=[[:blank:]]*/=/" \
-		-e "/^autorun[^=]*=/d" \
-		-e p "$1" > "$2" 2>/dev/null
-}
-
+# auto_reboot trims both ends of the value. Keep the first occurrence,
+# including an empty one, without starting another NOMMU process on hush.
 cfg_value() { # FILE KEY -> CFG_VALUE
+	local bom cr markers line key val
 	CFG_VALUE=""
 	[ -f "$1" ] || return 1
-	_cfg_bom=$(printf '\357\273\277')
-	_cfg_cr=$(printf '\r')
-	_cfg_tab=$(printf '\t')
-	_cfg_first=1
-	while IFS= read -r _cfg_l || [ -n "$_cfg_l" ]; do
-		_cfg_l=${_cfg_l%"$_cfg_cr"}
-		if [ "$_cfg_first" = 1 ]; then
-			case "$_cfg_l" in "$_cfg_bom"*) _cfg_l=${_cfg_l#"$_cfg_bom"} ;; esac
-			_cfg_first=0
+	bom=$'\357\273\277'
+	cr=$'\r'
+	if [ "${#cr}" != 1 ]; then
+		# Fallback for older host shells without ANSI-C quoting.
+		markers=$(printf '\r.\357\273\277')
+		cr=${markers%%.*}
+		bom=${markers#*.}
+	fi
+	while IFS= read -r line || [ -n "$line" ]; do
+		if [ -n "$bom" ]; then
+			line=${line#"$bom"}
+			bom=""
 		fi
-		case "$_cfg_l" in *=*) ;; *) continue ;; esac
-		_cfg_k=${_cfg_l%%=*}; _cfg_v=${_cfg_l#*=}
-		while :; do case "$_cfg_k" in " "*|"$_cfg_tab"*) _cfg_k=${_cfg_k#?} ;; *) break ;; esac; done
-		while :; do case "$_cfg_k" in *" "|*"$_cfg_tab") _cfg_k=${_cfg_k%?} ;; *) break ;; esac; done
-		case "$_cfg_k" in ''|'#'*|*' '*|*"$_cfg_tab"*) continue ;; esac
-		[ "$_cfg_k" = "$2" ] || continue
-		while :; do case "$_cfg_v" in " "*|"$_cfg_tab"*) _cfg_v=${_cfg_v#?} ;; *) break ;; esac; done
-		while :; do case "$_cfg_v" in *" "|*"$_cfg_tab") _cfg_v=${_cfg_v%?} ;; *) break ;; esac; done
-		CFG_VALUE=$_cfg_v
+		case "$line" in *"$2"*=*) ;; *) continue ;; esac
+		key=${line%%=*}
+		key=${key#"${key%%[! 	]*}"}
+		key=${key%"${key##*[! 	]}"}
+		case "$key" in ''|'#'*|*' '*|*'	'*) continue ;; esac
+		[ "$key" = "$2" ] || continue
+		val=${line#*=}
+		val=${val%"$cr"}
+		val=${val#"${val%%[! 	]*}"}
+		CFG_VALUE=${val%"${val##*[! 	]}"}
 		return 0
 	done < "$1"
 	return 1
 }
 
-# CHANGED_KEYS = the config.txt keys whose effective value differs between
-# $1 (new) and $2 (old).  The first occurrence of a key wins, matching
-# conf_get's early "q".  Returns 0 when anything changed; "full" when there
-# is no baseline to diff against.
-net_changed_keys() {
-	CHANGED_KEYS=""
-	[ -f "$2" ] || { CHANGED_KEYS=full; return 0; }
-	NORM_NEW=/run/.bootsync-cfg-new
-	NORM_OLD=/run/.bootsync-cfg-old
-	if ! cfg_norm "$1" "$NORM_NEW" || ! cfg_norm "$2" "$NORM_OLD"; then
-		rm -f "$NORM_NEW" "$NORM_OLD"
-		CHANGED_KEYS=full
-		return 0
-	fi
-	_cfg_seen=""
-	while IFS= read -r l || [ -n "$l" ]; do
-		k=${l%%=*}
-		case " $_cfg_seen " in *" $k "*) continue ;; esac
-		_cfg_seen="$_cfg_seen$k "
-		v=${l#*=}
-		nv=""
-		found=0
-		while IFS= read -r nl || [ -n "$nl" ]; do
-			case "$nl" in
-				"$k="*) nv=${nl#*=}; found=1; break ;;
-			esac
-		done < "$NORM_NEW"
-		if [ "$found" -eq 0 ] || [ "$nv" != "$v" ]; then
-			CHANGED_KEYS="$CHANGED_KEYS $k"
-		fi
-	done < "$NORM_OLD"
-	while IFS= read -r nl || [ -n "$nl" ]; do
-		k=${nl%%=*}
-		case " $_cfg_seen " in *" $k "*) continue ;; esac
-		_cfg_seen="$_cfg_seen$k "
-		CHANGED_KEYS="$CHANGED_KEYS $k"
-	done < "$NORM_NEW"
-	rm -f "$NORM_NEW" "$NORM_OLD"
+# Compare each file once. Report changes/removals in old file order,
+# then additions in new file order. Only key names leave the process.
+net_changed_keys() { # NEW OLD -> CHANGED_KEYS
+	[ -f "$1" ] && [ -f "$2" ] || { CHANGED_KEYS=full; return 0; }
+	# The assignment between operands works even for an empty NEW file.
+	# Prefix keys and values to compare text (01 vs 1). An empty string
+	# then marks a key already consumed from OLD, even if its value was empty.
+	CHANGED_KEYS=$(LC_ALL=C exec awk '
+		FNR == 1 && index($0, "\357\273\277") == 1 { $0 = substr($0, 4) }
+		{
+			pos = index($0, "=")
+			if (!pos) next
+			sub(/\r$/, "")
+			if (index($0, " ") || index($0, "\t")) {
+				sub(/^[ \t]+/, "")
+				sub(/[ \t]*=[ \t]*/, "=")
+				pos = index($0, "=")
+			}
+			if (pos == 1 || index($0, "#") == 1 || index($0, "autorun") == 1) next
+			k = ":" substr($0, 1, pos - 1)
+			v = ":" substr($0, pos + 1)
+			if (!baseline) {
+				if (k in current) next
+				order[++n] = k
+				current[k] = v
+			} else {
+				if ((k in current) && current[k] == "") next
+				if (current[k] != v) printf " %s", substr(k, 2)
+				current[k] = ""
+			}
+		}
+		END {
+			for (i = 1; i <= n; i++) {
+				k = order[i]
+				if (current[k] != "") printf " %s", substr(k, 2)
+			}
+		}
+	' "$1" baseline=1 "$2" 2>/dev/null) || CHANGED_KEYS=full
 	[ -n "$CHANGED_KEYS" ]
 }
 
@@ -550,6 +540,44 @@ sta_watch() {
 	( umask 022; exec "$C6_NET_CTL" apply wifi_link ) >/dev/null 2>&1 &
 }
 
+# The snapshot is mounted read-only. Validate every entry before copying
+# any of them, with one wc and one cp instead of a process pair per file.
+stage_files() {
+	local name path size reported
+	mkdir -p "$STAGE" || return 1
+	set --
+	for name in wpa_supplicant.conf config.txt credentials.txt authorized_keys root_authorized_keys ble-bonds.dat; do
+		path="$MNT_POINT/$name"
+		if [ ! -e "$path" ]; then
+			# An absent config restores defaults. Credentials and WPA
+			# settings must not be silently deleted by a drive edit.
+			if [ "$name" = config.txt ]; then
+				: > "$STAGE/$name" || return 1
+			elif [ -f "/tmp/$name" ] && { [ "$name" = wpa_supplicant.conf ] || [ "$name" = credentials.txt ]; }; then
+				log "ERROR: refusing deletion of existing $name; restore it or use explicit initialization"
+				return 1
+			fi
+			continue
+		fi
+		[ -f "$path" ] || { log "ERROR: rejected non-file $name"; return 1; }
+		set -- "$@" "$path"
+	done
+	[ "$#" -gt 0 ] || return 0
+	wc -c "$@" > "$STAGE/.sizes" || return 1
+	# Consume one record per fixed filename, ignoring the final total.
+	for path in "$@"; do
+		read -r size reported || return 1
+		[ "$reported" = "$path" ] || return 1
+		case "$size" in ''|*[!0-9]*|??????*) return 1 ;; esac
+		name=${path##*/}
+		if [ "$size" -gt 65536 ] || { [ "$size" -eq 0 ] && [ "$name" != config.txt ]; }; then
+			log "ERROR: rejected $name size=$size"
+			return 1
+		fi
+	done < "$STAGE/.sizes"
+	cp -f "$@" "$STAGE/"
+}
+
 # Validate a snapshot of the drive, save it to flash and apply what changed.
 # Returns 1 when the snapshot was not imported.
 import_snapshot() {
@@ -582,7 +610,7 @@ import_snapshot() {
 		return 1
 	fi
 
-	IMG_SIZE=$(wc -c < "$SNAP_IMG" 2>/dev/null || echo 0)
+	IMG_SIZE=$(exec wc -c < "$SNAP_IMG" 2>/dev/null) || IMG_SIZE=0
 	if [ "$IMG_SIZE" -ne 262144 ]; then
 		log "ERROR: rejected boot image size=$IMG_SIZE (expected 262144)"
 		rm -f "$SNAP_IMG"
@@ -617,27 +645,7 @@ import_snapshot() {
 	fi
 
 	VALID=1
-	mkdir -p "$STAGE"
-	for name in wpa_supplicant.conf config.txt credentials.txt authorized_keys root_authorized_keys ble-bonds.dat; do
-		path="$MNT_POINT/$name"
-		if [ ! -e "$path" ]; then
-			if [ "$name" = config.txt ]; then
-				: > "$STAGE/$name" || VALID=0
-			elif [ -f "/tmp/$name" ] && { [ "$name" = wpa_supplicant.conf ] || [ "$name" = credentials.txt ]; }; then
-				log "ERROR: refusing deletion of existing $name; restore it or use explicit initialization"
-				VALID=0
-			fi
-			continue
-		fi
-		size=$(wc -c < "$path" 2>/dev/null || echo 65537)
-		if [ ! -f "$path" ] || [ "$size" -gt 65536 ] || \
-			{ [ "$size" -le 0 ] && [ "$name" != config.txt ]; }; then
-			log "ERROR: rejected $name size=$size"
-			VALID=0
-		elif ! cp -f "$path" "$STAGE/$name"; then
-			VALID=0
-		fi
-	done
+	stage_files || VALID=0
 	RESET=0
 	{ [ -e "$MNT_POINT/factory-reset" ] || [ -e "$MNT_POINT/factory-reset.txt" ]; } && RESET=1
 	# A program that cannot be copied keeps the running one; the rest of
@@ -706,7 +714,7 @@ import_snapshot() {
 			keys=""
 			if [ "$name" = config.txt ]; then
 				net_changed_keys "$STAGE/$name" "/tmp/$name" &&
-					keys=$CHANGED_KEYS
+					keys=" ${CHANGED_KEYS# }"
 			else
 				keys=" wpa_supplicant.conf"
 			fi

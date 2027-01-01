@@ -50,6 +50,17 @@ sed -n '/^cfg_value()/,/^}/p' "$root/usr/sbin/bootsyncd" > "$d/cfg"
 printf '\357\273\277  auto_reboot = no\r\nauto_reboot=yes\n' > "$d/conf"
 cfg_value "$d/conf" auto_reboot
 [ "$CFG_VALUE" = no ]
+printf '# auto_reboot=no\nx=auto_reboot=no\nauto_reboot_extra=no\n\tauto_reboot \t= \tyes=1 \t' > "$d/conf"
+cfg_value "$d/conf" auto_reboot
+[ "$CFG_VALUE" = yes=1 ]
+printf 'auto_reboot= \t\r\nauto_reboot=no\n' > "$d/conf"
+cfg_value "$d/conf" auto_reboot
+[ -z "$CFG_VALUE" ]
+printf '# ignored\n\357\273\277auto_reboot=no\nauto reboot=yes\n' > "$d/conf"
+CFG_VALUE=stale
+if cfg_value "$d/conf" auto_reboot; then exit 1; fi
+[ -z "$CFG_VALUE" ]
+if cfg_value "$d/no-file" auto_reboot; then exit 1; fi
 echo "PASS: generation, ownership, queue and config"
 
 : > "$RUN_DIR/.bootsync-ready"

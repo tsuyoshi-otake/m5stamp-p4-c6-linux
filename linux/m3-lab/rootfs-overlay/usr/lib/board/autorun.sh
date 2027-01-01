@@ -24,9 +24,15 @@ AUTORUN_LOG_MAX=65536
 AUTORUN_USER=m5
 # Written into the copy, so a change of the settings also counts as a change.
 AUTORUN_SETTINGS=.autorun
-AUTORUN_CR=$(printf '\r')
-AUTORUN_TAB=$(printf '\t')
-AUTORUN_BOM=$(printf '\357\273\277')
+# Hush on NOMMU starts a fresh shell for each command substitution.
+# Older host shells without ANSI-C quoting need a single printf.
+AUTORUN_CR=$'\r'
+AUTORUN_BOM=$'\357\273\277'
+if [ "${#AUTORUN_CR}" != 1 ]; then
+	_autorun_markers=$(printf '\r.\357\273\277')
+	AUTORUN_CR=${_autorun_markers%%.*}
+	AUTORUN_BOM=${_autorun_markers#*.}
+fi
 
 # Only root can write /run.  A builtin test: $(id -u) would cost a shell copy.
 autorun_as_root() {
@@ -43,15 +49,19 @@ autorun_config() {
 	_amode_seen=0
 	_arestart_seen=0
 	while IFS= read -r l || [ -n "$l" ]; do
-		l=${l%"$AUTORUN_CR"}
-		case "$l" in "$AUTORUN_BOM"*) l=${l#"$AUTORUN_BOM"} ;; esac
-		case "$l" in *=*) ;; *) continue ;; esac
-		k=${l%%=*}; v=${l#*=}
-		while :; do case "$k" in " "*|"$AUTORUN_TAB"*) k=${k#?} ;; *) break ;; esac; done
-		while :; do case "$k" in *" "|*"$AUTORUN_TAB") k=${k%?} ;; *) break ;; esac; done
-		case "$k" in ''|'#'*|*' '*|*"$AUTORUN_TAB"*) continue ;; esac
-		while :; do case "$v" in " "*|"$AUTORUN_TAB"*) v=${v#?} ;; *) break ;; esac; done
-		while :; do case "$v" in *" "|*"$AUTORUN_TAB") v=${v%?} ;; *) break ;; esac; done
+		# Skip unrelated config values before doing any trimming. A BOM
+		# at the start of any line has always been accepted here.
+		case "$l" in ''|'#'*) continue ;; *autorun*=*) ;; *) continue ;; esac
+		# Trim only ASCII spaces and tabs, even on UTF-8 hosts.
+		k=${l%%=*}
+		k=${k#"$AUTORUN_BOM"}
+		k=${k#"${k%%[! 	]*}"}
+		k=${k%"${k##*[! 	]}"}
+		case "$k" in autorun|autorun_restart) ;; *) continue ;; esac
+		v=${l#*=}
+		v=${v%"$AUTORUN_CR"}
+		v=${v#"${v%%[! 	]*}"}
+		v=${v%"${v##*[! 	]}"}
 		case "$k" in
 			autorun)
 				[ "$_amode_seen" = 0 ] || continue
@@ -69,6 +79,8 @@ autorun_config() {
 				case "$v" in yes) AUTORUN_RESTART=1 ;; *) AUTORUN_RESTART=0 ;; esac
 				_arestart_seen=1 ;;
 		esac
+		# The first definition of each key wins, including an empty one.
+		if [ "$_amode_seen$_arestart_seen" = 11 ]; then break; fi
 	done < "$1"
 }
 

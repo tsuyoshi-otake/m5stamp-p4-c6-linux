@@ -73,3 +73,8 @@ CPU tick、NOMMU プールの追加使用量を比較する。Wi-Fi 設定の読
 `m5-config` や設定の保存処理を変更したときは、機密情報を含まないテスト用設定で
 `sh /tmp/profile-runtime.sh settings /tmp/fixture.txt` を実行する。
 [初期設定と設定済みの比較](linux/tests/settings-2027-01-02.md)に従い、両条件の出力も照合する。
+
+`bootsyncd` や自動実行設定を変更したときは `sh /tmp/profile-runtime.sh sync` で
+差分検出、6ファイルの検査とコピー、自動再起動・自動実行設定の読み取りを測る。
+[設定取り込みの比較](linux/tests/sync-2027-01-02.md)に従い、出荷時の設定でも確認する。
+フラッシュへの書き込みと実機の USB 転送は別途検証する。

@@ -19,9 +19,14 @@ scripts=$(find "$root/linux/m3-lab/rootfs-overlay" $boards \
 	-o -name post-build.sh \) 2>/dev/null)
 
 # Commands known to be missing from the BusyBox build (see issue #7).
-missing="pidof start-stop-daemon hwclock awk free top ip ifup ifdown wget telnet"
+missing="pidof start-stop-daemon hwclock free top ip ifup ifdown wget telnet"
 
 fail=0
+# bootsyncd uses the awk applet provided by the second BusyBox binary.
+if ! grep -qx 'CONFIG_AWK=y' "$root/linux/buildroot-external/package/busybox-tools/busybox-tools.config"; then
+	echo "FAIL: bootsyncd needs awk from busybox-tools"
+	fail=1
+fi
 for f in $scripts; do
 	if ! sh -n "$f"; then
 		echo "FAIL syntax: $f"
