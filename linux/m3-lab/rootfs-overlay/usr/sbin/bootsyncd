@@ -29,17 +29,16 @@ es_log() {
 boot_hash() {
 	HASH=""
 	[ -f "$1" ] || return 1
-	line=$(md5sum "$1" 2>/dev/null) || return 1
+	line=$(exec md5sum "$1" 2>/dev/null) || return 1
 	HASH=${line%% *}
 	[ -n "$HASH" ]
 }
 
 file_changed() {
-	[ ! -f "$2" ] && return 0
-	boot_hash "$1" || return 0
-	left=$HASH
-	boot_hash "$2" || return 0
-	[ "$left" != "$HASH" ]
+	# Only a successful comparison can skip a live update. Missing files
+	# and read errors still count as changed. Avoid two hush substitutions.
+	[ -f "$1" ] && [ -f "$2" ] || return 0
+	! cmp -s "$1" "$2" 2>/dev/null
 }
 
 # The 1 s poll used to exec $LUN_CTL, a shell script; on this NOMMU bFLT system

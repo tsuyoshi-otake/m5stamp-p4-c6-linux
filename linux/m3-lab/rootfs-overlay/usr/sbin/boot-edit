@@ -40,7 +40,7 @@ usage() {
 
 img_hash() {
 	HASH=""
-	line=$(md5sum "$1" 2>/dev/null) || return 1
+	line=$(exec md5sum "$1" 2>/dev/null) || return 1
 	HASH=${line%% *}
 	[ -n "$HASH" ]
 }

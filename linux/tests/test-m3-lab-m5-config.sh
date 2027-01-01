@@ -1299,7 +1299,7 @@ menu_ports menu_blekbd menu_power menu_lpcore menu_status menu_main \
 status_lines menu_set menu_secret menu_choose menu_adjust menu_keys \
 _blescan _ble_statuses _ble_refused _ble_list_show \
 ble_daemon_up ble_restart_daemon load_writer device_menu touch_ok _touch_init _pal_set _pal_restore set_apply trun \
-cfg_get eff_file key_file keys_file eff_ssid key_explained lun_file \
+cfg_get eff_file key_file keys_file wpa_defaults list_read menu_read item_value key_explained lun_file \
 do_get is_key_line pwroff_support _cleanup _drive_clean key_maxlen \
 _kbroww _kblock _kb_keys _kb_field _kb_char _kb_hit _kb_press"
 _lint_hit=0

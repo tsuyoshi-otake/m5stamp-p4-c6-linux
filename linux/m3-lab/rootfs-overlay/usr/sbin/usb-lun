@@ -25,7 +25,7 @@ find_lun_file() {
 }
 
 read_backing_file() {
-	BACKING=$(head -n 1 "$LUN_FILE" 2>/dev/null) || return 1
+	BACKING=$(exec head -n 1 "$LUN_FILE" 2>/dev/null) || return 1
 }
 
 find_lun_file || exit 2

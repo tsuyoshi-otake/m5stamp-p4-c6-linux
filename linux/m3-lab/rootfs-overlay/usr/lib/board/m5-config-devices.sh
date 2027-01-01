@@ -147,9 +147,9 @@ menu_ports() {
 	while :; do
 		scr_clear
 		say "== Ports (expander) =="
-		cfg_get ext5v_en 2>/dev/null || CFG_VAL=0
-		_e5=$CFG_VAL
-		cfg_get ext_ant_en 2>/dev/null || CFG_VAL=0
+		menu_read ext5v_en ext_ant_en
+		item_value ext5v_en 0; _e5=$CFG_VAL
+		item_value ext_ant_en 0
 		say " ext5v_en:$_e5  ext_ant_en:$CFG_VAL"
 		item 1 "ext5v_en 0/1 (EXT header 5 V)"
 		item 2 "ext_ant_en 0/1 (MMCX antenna)"

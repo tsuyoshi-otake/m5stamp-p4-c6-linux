@@ -69,3 +69,7 @@ python3 tools/p4linux.py stamp --mode sdio --image "$P4_BIN"
 `sh /tmp/profile-runtime.sh` を実行する。wlan0 の有無を揃え、経過時間、子プロセスを含む
 CPU tick、NOMMU プールの追加使用量を比較する。Wi-Fi 設定の読み取りを変更したときは
 コメントの多い出荷時設定も測る。[測定条件と比較結果](linux/tests/runtime-2027-01-02.md) を参照。
+
+`m5-config` や設定の保存処理を変更したときは、機密情報を含まないテスト用設定で
+`sh /tmp/profile-runtime.sh settings /tmp/fixture.txt` を実行する。
+[初期設定と設定済みの比較](linux/tests/settings-2027-01-02.md)に従い、両条件の出力も照合する。

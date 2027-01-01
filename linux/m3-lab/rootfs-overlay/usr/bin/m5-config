@@ -43,10 +43,15 @@ MNT="$RUN_DIR/.m5cfg-mnt.$$"
 APPLY_DONE="$RUN_DIR/.netapply.done"
 APPLY_WAIT="${M5CFG_APPLY_WAIT:-10}"
 _AWAIT=0
-# A command substitution reloads the shell on NOMMU.
-_markers=$(printf '\r.\357\273\277')
-CR=${_markers%%.*}
-BOM=${_markers#*.}
+# Hush supports ANSI-C quoting. Avoid a second shell image on NOMMU.
+# Older host /bin/sh implementations treat the dollar as literal.
+CR=$'\r'
+BOM=$'\357\273\277'
+if [ "${#CR}" != 1 ]; then
+	_markers=$(printf '\r.\357\273\277')
+	CR=${_markers%%.*}
+	BOM=${_markers#*.}
+fi
 # A newline inside quotes: $(printf '\n') would be stripped to empty.
 NL='
 '
@@ -153,18 +158,8 @@ line_key() {
 	case "$_line" in *=*) ;; *) return 1 ;; esac
 	_k=${_line%%=*}
 	case "$_k" in ''|'#'*|*\ *#*|*'	'#*) return 1 ;; esac
-	while :; do
-		case "$_k" in
-			" "*|"	"*) _k=${_k#?} ;;
-			*) break ;;
-		esac
-	done
-	while :; do
-		case "$_k" in
-			*" "|*"	") _k=${_k%?} ;;
-			*) break ;;
-		esac
-	done
+	_k=${_k#"${_k%%[![:blank:]]*}"}
+	_k=${_k%"${_k##*[![:blank:]]}"}
 	case "$_k" in *" "*|*"	"*) return 1 ;; esac
 	return 0
 }
@@ -182,6 +177,7 @@ cfg_get() { # -> CFG_VAL
 	_cfg_n=0
 	while IFS= read -r _l || [ -n "$_l" ]; do
 		_cfg_n=$((_cfg_n + 1))
+		case "$_l" in '#'*) continue ;; *"$1"*=*) ;; *) continue ;; esac
 		_l=${_l%"$CR"}
 		if is_key_line "$_l" "$1" "$_cfg_n"; then
 			_v=${_l#*=}
@@ -194,20 +190,8 @@ cfg_get() { # -> CFG_VAL
 }
 
 trim_value() { # -> CFG_VAL
-	_v=$1
-	while :; do
-		case "$_v" in
-			" "*|"	"*) _v=${_v#?} ;;
-			*) break ;;
-		esac
-	done
-	while :; do
-		case "$_v" in
-			*" "|*"	") _v=${_v%?} ;;
-			*) break ;;
-		esac
-	done
-	CFG_VAL=$_v
+	_v=${1#"${1%%[![:blank:]]*}"}
+	CFG_VAL=${_v%"${_v##*[![:blank:]]}"}
 }
 
 # The installed authorized_keys (the drive file lives inside the image;
@@ -220,35 +204,33 @@ keys_file() { # -> KFILE
 	esac
 }
 
-# The SSID in effect: wifi_ssid wins, else the ssid= of the
-# wpa_supplicant.conf actually in use.  Builtins only (#40: on NOMMU a
-# sed|head pipe is two ~480 KB execs per menu redraw).
-eff_ssid() { # -> ESSID
-	if cfg_get wifi_ssid 2>/dev/null && [ -n "$CFG_VAL" ]; then
-		ESSID=$CFG_VAL; return 0
-	fi
-	wpa_ssid
-}
-
-wpa_ssid() { # fallback after checking config.txt
-	eff_file wpa_supplicant.conf || { ESSID=""; return 1; }
-	ESSID=""
+# When both Wi-Fi fields need defaults, scan the WPA file just once.
+# Keep the first ssid, including an empty one, and look for mode=2
+# anywhere in the file. A standalone SSID read can stop early.
+wpa_defaults() { # -> ESSID, WPA_MODE
+	ESSID="" WPA_MODE=sta
+	eff_file wpa_supplicant.conf || return 0
+	_have_ssid=0
 	while IFS= read -r _l || [ -n "$_l" ]; do
-		_l=${_l%"$CR"}
+		case "$_l" in
+			*mode*=*)
+				if is_key_line "$_l" mode; then
+					case "${_l#*=}" in 2|2\ *) WPA_MODE=ap ;; esac
+					continue
+				fi ;;
+		esac
+		[ "$_have_ssid" = 0 ] || continue
+		case "$_l" in *ssid*=*) ;; *) continue ;; esac
 		is_key_line "$_l" ssid || continue
 		_v=${_l#*=}
-		while :; do
-			case "$_v" in
-				" "*|"	"*) _v=${_v#?} ;;
-				*) break ;;
-			esac
-		done
+		_v=${_v%"$CR"}
+		_v=${_v#"${_v%%[![:blank:]]*}"}
 		_v=${_v#\"}
-		_v=${_v%%\"*}
-		ESSID=$_v
-		return 0
+		ESSID=${_v%%\"*}
+		_have_ssid=1
+		[ "${1:-}" != ssid ] || return 0
 	done < "$EFF"
-	return 1
+	return 0
 }
 
 # --------------------------------------------------------------- cli ----
@@ -291,18 +273,8 @@ do_get() { # -> DG_VAL, prints value
 	v=$CFG_VAL
 	if [ -z "$v" ]; then
 		case "$1" in
-			wifi_ssid) wpa_ssid 2>/dev/null; v=$ESSID ;;
-			wifi_mode)
-				v=sta
-				if eff_file wpa_supplicant.conf; then
-					while IFS= read -r _l || [ -n "$_l" ]; do
-						is_key_line "$_l" mode && {
-							case "${_l#*=}" in
-								2|2\ *) v=ap ;;
-							esac
-						}
-					done < "$EFF"
-				fi ;;
+			wifi_ssid) wpa_defaults ssid 2>/dev/null; v=$ESSID ;;
+			wifi_mode) wpa_defaults 2>/dev/null; v=$WPA_MODE ;;
 			wifi_ap_prefix) v=24 ;;
 			wifi_txpower) default_txpower ;;
 		esac
@@ -318,22 +290,59 @@ default_txpower() { # -> v
 	v="${v:-auto} (board default)"
 }
 
-# For list only, read each file once. Newlines delimit the first definition
-# of each managed key, including empty values. Keep only presence for secrets.
+# Hush retains parsed function bodies. A single-key read doesn't need
+# the list formatter, menu or writer.
+if [ "${1:-}" = get ]; then
+	[ $# -eq 2 ] || usage
+	do_get "$2"
+	exit $?
+fi
+
+# list_read FILE [KEY ...] takes the first definition of each key,
+# including an empty value. Only presence is kept for secrets.
 list_read() {
-	eff_file "$1" || return 0
+	local source remaining
+	source=$1
+	eff_file "$source" || return 0
+	shift
+	remaining=$#
 	_cfg_n=0
 	while IFS= read -r _l || [ -n "$_l" ]; do
 		_cfg_n=$((_cfg_n + 1))
+		case "$_l" in '#'*) continue ;; *=*) ;; *) continue ;; esac
 		_l=${_l%"$CR"}
-		line_key "$_l" "$_cfg_n" && key_known "$_k" || continue
+		line_key "$_l" "$_cfg_n" || continue
+		if [ "$#" -gt 0 ]; then
+			case " $* " in *" $_k "*) ;; *) continue ;; esac
+		fi
+		key_known "$_k" || continue
 		key_file "$_k"
-		[ "$KF" = "$1" ] || continue
+		[ "$KF" = "$source" ] || continue
 		case "$_items" in *"$NL$_k="*) continue ;; esac
 		trim_value "${_l#*=}"
 		if key_secret "$_k" && [ -n "$CFG_VAL" ]; then CFG_VAL=set; fi
 		_items=$_items$_k=$CFG_VAL$NL
+		if [ "$#" -gt 0 ]; then
+			remaining=$((remaining - 1))
+			[ "$remaining" -gt 0 ] || break
+		fi
 	done < "$EFF"
+}
+
+# One snapshot per redraw. Preserve the distinction between an absent
+# key (use $2) and an explicitly empty first value (keep it empty).
+menu_read() {
+	_items=$NL
+	list_read config.txt "$@" 2>/dev/null
+}
+
+item_value() { # -> CFG_VAL
+	case "$_items" in
+		*"$NL$1="*)
+			CFG_VAL=${_items#*"$NL$1="}
+			CFG_VAL=${CFG_VAL%%"$NL"*} ;;
+		*) CFG_VAL=${2-} ;;
+	esac
 }
 
 do_list() {
@@ -358,17 +367,13 @@ do_list() {
 				fi
 				echo "$k = $n key(s)" ;;
 			*)
-				case "$_items" in
-					*"$NL$k="*)
-						v=${_items#*"$NL$k="}
-						v=${v%%"$NL"*} ;;
-					*) v="" ;;
-				esac
+				item_value "$k"
+				v=$CFG_VAL
 				if key_secret "$k"; then
 					[ -n "$v" ] && echo "$k = (set)" || echo "$k = (unset)"
 				else
 					[ -z "$v" ] && [ "$k" = wifi_ssid ] &&
-						{ wpa_ssid 2>/dev/null; v=$ESSID; }
+						{ wpa_defaults ssid 2>/dev/null; v=$ESSID; }
 					[ -z "$v" ] && [ "$k" = wifi_ap_prefix ] && v=24
 					[ -z "$v" ] && [ "$k" = wifi_txpower ] && default_txpower
 					echo "$k = ${v:-(unset)}"
@@ -383,7 +388,6 @@ is_ssh() { [ -n "${SSH_CONNECTION:-}${SSH_TTY:-}" ]; }
 # requests before loading the editor, save lock, or interactive menu.
 case "${1:-menu}" in
 	list) do_list; exit $? ;;
-	get) [ $# -eq 2 ] || usage; do_get "$2"; exit $? ;;
 esac
 
 # A read-only menu session needs neither the FAT editor nor its locks.
@@ -1274,8 +1278,14 @@ menu_adjust() {
 menu_wifi() {
 	while :; do
 		scr_clear
-		eff_ssid 2>/dev/null; ssid=$ESSID
-		do_get wifi_mode >/dev/null 2>&1; mode=$DG_VAL
+		menu_read wifi_ssid wifi_mode
+		item_value wifi_ssid; ssid=$CFG_VAL
+		item_value wifi_mode; mode=$CFG_VAL
+		if [ -z "$ssid" ] || [ -z "$mode" ]; then
+			wpa_defaults 2>/dev/null
+			ssid=${ssid:-$ESSID}
+			mode=${mode:-$WPA_MODE}
+		fi
 		# the live address out of status.txt -- an ifconfig exec
 		# per redraw is another ~480 KB the panel cannot spare.
 		ip=""
@@ -1532,11 +1542,10 @@ menu_lpcore() {
 	while :; do
 		scr_clear
 		say "== LP core =="
-		cfg_get lp_core 2>/dev/null || CFG_VAL="(default always)"
-		_lc=$CFG_VAL
-		cfg_get lp_program 2>/dev/null || CFG_VAL="(lp.bin)"
-		_lp=$CFG_VAL
-		cfg_get lp_period 2>/dev/null || CFG_VAL="(1s)"
+		menu_read lp_core lp_program lp_period
+		item_value lp_core "(default always)"; _lc=$CFG_VAL
+		item_value lp_program "(lp.bin)"; _lp=$CFG_VAL
+		item_value lp_period "(1s)"
 		say " core:$_lc  period:$CFG_VAL"
 		say " prog:$_lp"
 		item 1 "lp_core (always|sleep|off)"

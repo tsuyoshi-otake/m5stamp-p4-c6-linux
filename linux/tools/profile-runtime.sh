@@ -1,6 +1,6 @@
 #!/bin/sh
 # On the board or in a P4 Linux guest: sh /tmp/profile-runtime.sh
-# Use the installed functions with synthetic settings and process names.
+# For settings, use sh /tmp/profile-runtime.sh settings /tmp/fixture.txt
 # Never invoke a service or touch the live configuration or watchdog.
 set -e
 
@@ -36,6 +36,90 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM HUP
+
+# The benchmark shell has a single-word comm. Fields 14..17 include
+# reaped children. Use integer ticks and guest uptime, not host time.
+counters() {
+	read -r wall rest < /proc/uptime
+	read -r pid comm state ppid pgrp session tty tpgid flt minf cminf majf cmajf usr sys cusr csys rest < /proc/$$/stat
+	cpu=$((usr + sys + cusr + csys))
+}
+run() {
+	"$1" || exit 1
+	counters
+	begin=$wall ticks=$cpu count=0
+	while [ "$count" -lt "$2" ]; do
+		"$1" || exit 1
+		count=$((count + 1))
+	done
+	counters
+	echo "PERF $1 $count $begin $wall $((cpu-ticks))"
+}
+sample_memory() {
+	repeats=$1
+	shift
+	pool_used
+	for task in "$@"; do
+		rm -f "$dir/ready" "$dir/done"
+		sh "$0" sample "$dir" "$task" &
+		worker=$!
+		while [ ! -e "$dir/ready" ]; do kill -0 "$worker" || exit 1; done
+		count=0
+		while [ "$count" -lt "$repeats" ]; do
+			"$task" || exit 1
+			count=$((count + 1))
+		done
+		: > "$dir/done"
+		wait "$worker"
+		worker=
+	done
+}
+
+# Pass a non-secret test copy of config.txt. The three menus run their
+# actual data lookups with drawing and keyboard input stubbed out.
+if [ "${1:-}" = settings ]; then
+	[ "$#" -eq 2 ] && [ -f "$2" ] || {
+		echo 'usage: sh profile-runtime.sh settings FILE' >&2
+		exit 2
+	}
+	export M5CFG_TMP=$dir M5CFG_BOOT_MNT=$dir M5CFG_RUN_DIR=$dir
+	export M5CFG_ETC_BOARD=$dir M5CFG_HOME_M5=$dir M5CFG_HOME_ROOT=$dir
+	tool=/usr/bin/m5-config
+	sed -n '1,/^is_ssh()/p; /^menu_wifi()/,/^}/p; /^menu_lpcore()/,/^}/p' "$tool" > "$dir/lib"
+	sed -n '/^menu_ports()/,/^}/p' /usr/lib/board/m5-config-devices.sh >> "$dir/lib"
+	sed -n '/^boot_hash()/,/^}/p; /^file_changed()/,/^}/p' /usr/sbin/bootsyncd >> "$dir/lib"
+	sed -n '/^img_hash()/,/^}/p' /usr/lib/board/m5-config-write.sh >> "$dir/lib"
+	. "$dir/lib"
+	cp "$2" "$dir/config.txt"
+	cp "$dir/config.txt" "$dir/config2"
+	printf 'network={\n  ssid="fixture"\n  mode=2\n}\n' > "$dir/wpa_supplicant.conf"
+	printf 'password=masked\nroot_password=masked\n' > "$dir/credentials.txt"
+	dd if=/dev/zero of="$dir/fixture" bs=1024 count=256 2>/dev/null
+	STATUS_TXT=$dir/status
+	scr_clear() { :; }
+	say() { :; }
+	item() { :; }
+	nosave_note() { :; }
+	menu_pick() { REPLY=0; }
+	early() { "$tool" get hostname >/dev/null; }
+	absent() { "$tool" get wifi_pmf >/dev/null; }
+	list() { "$tool" list >/dev/null; }
+	lp() { menu_lpcore >/dev/null; }
+	ports() { menu_ports >/dev/null; }
+	wifi() { menu_wifi >/dev/null; }
+	delta() { ! file_changed "$dir/config.txt" "$dir/config2"; }
+	hash() { img_hash "$dir/fixture"; }
+
+	for round in 1 2 3; do
+		for task in early absent list lp ports wifi hash; do
+			run "$task" 5
+		done
+		run delta 30
+	done
+	sample_memory 4 early absent list delta hash
+	echo 'PASS settings'
+	exit 0
+fi
 
 init=/etc/init.d
 sed -n '/^cfg_markers=/,/^NOSPACE=/p; /^read_wifi_settings()/,/^}/p; /^config_wifi()/,/^}/p; /^wlan_present()/,/^}/p' "$init/S40network" > "$dir/src"
@@ -77,24 +161,6 @@ full_wifi
 grep -q 'ieee80211w=1' "$dir/wpa"
 if wlan_present; then echo 'wlan0 present'; else echo 'wlan0 absent'; fi
 
-# The benchmark shell has a single-word comm. Fields 14..17 include
-# reaped children. Use integer ticks and guest uptime, not host time.
-counters() {
-	read -r wall rest < /proc/uptime
-	read -r pid comm state ppid pgrp session tty tpgid flt minf cminf majf cmajf usr sys cusr csys rest < /proc/$$/stat
-	cpu=$((usr + sys + cusr + csys))
-}
-run() {
-	"$1" || exit 1
-	counters
-	begin=$wall ticks=$cpu count=0
-	while [ "$count" -lt "$2" ]; do
-		"$1" || exit 1
-		count=$((count + 1))
-	done
-	counters
-	echo "PERF $1 $count $begin $wall $((cpu-ticks))"
-}
 for round in 1 2 3; do
 	run info 10
 	run full_wifi 10
@@ -103,19 +169,5 @@ for round in 1 2 3; do
 	run probe 30
 done
 
-pool_used
-for task in info full_wifi flags probe; do
-	rm -f "$dir/ready" "$dir/done"
-	sh "$0" sample "$dir" "$task" &
-	worker=$!
-	while [ ! -e "$dir/ready" ]; do kill -0 "$worker" || exit 1; done
-	count=0
-	while [ "$count" -lt 8 ]; do
-		"$task" || exit 1
-		count=$((count + 1))
-	done
-	: > "$dir/done"
-	wait "$worker"
-	worker=
-done
+sample_memory 8 info full_wifi flags probe
 echo 'PASS runtime'

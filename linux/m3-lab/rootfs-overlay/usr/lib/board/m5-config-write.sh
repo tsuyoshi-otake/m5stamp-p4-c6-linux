@@ -223,9 +223,11 @@ apply_edit() {
 
 # --------------------------------------------------------- the save ----
 
+# Replace the command substitution's hush with the applet so both do
+# not stay resident during the save on NOMMU. Keep the applet's status.
 img_hash() {
 	HASH=""
-	_line=$(md5sum "$1" 2>/dev/null)
+	_line=$(exec md5sum "$1" 2>/dev/null)
 	_rc=$?
 	case $_rc in 126|127|139) return 4 ;; esac
 	[ "$_rc" -eq 0 ] || return 1
@@ -258,7 +260,7 @@ drive_available() {
 		_b=""
 		# An ejected sysfs attribute returns zero bytes but stat reports
 		# a page. Preserve a real read error rather than testing its size.
-		_b=$(cat "$LF" 2>/dev/null) || return 1
+		_b=$(exec cat "$LF" 2>/dev/null) || return 1
 		[ -z "$_b" ]
 	else
 		for _u in "$UDC_ROOT"/*; do [ ! -e "$_u" ] || return 1; done
@@ -280,7 +282,8 @@ reserve_drive() {
 		read -r state < "$controller/state" || state=""
 		break
 	done
-	if [ "$state" = "not attached" ] && [ "$(cat "$LF")" = "$BOOT_IMG" ]; then
+	if [ "$state" = "not attached" ] &&
+		_b=$(exec cat "$LF") && [ "$_b" = "$BOOT_IMG" ]; then
 		read -r state < "$controller/state" &&
 			[ "$state" = "not attached" ] &&
 			printf '\n' > "$LF" || return 1
