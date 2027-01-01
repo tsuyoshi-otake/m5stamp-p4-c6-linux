@@ -3,10 +3,24 @@
  * Step time explicitly so a stuck retry cannot make the test hang. */
 #undef NDEBUG
 #include <assert.h>
+#include <stdio.h>
+#include <sys/statfs.h>
+#include <linux/magic.h>
+
+/* Exercise the descriptor cache with ordinary files in a private tree. */
+static int mock_sysfs;
+static int test_statfs(int fd, struct statfs *fs)
+{
+	if (!mock_sysfs) return fstatfs(fd, fs);
+	fs->f_type = SYSFS_MAGIC;
+	return 0;
+}
+#define fstatfs test_statfs
 #define ROOT "board"
 #define main supervisor_main
 #include "../buildroot-external/package/bootsyncd/src/bootsyncd.c"
 #undef main
+#undef fstatfs
 
 void network_tick(void) {}
 
@@ -33,8 +47,33 @@ static void ticks(struct drive *d, int count)
 	while (count--) drive_tick(d);
 }
 
+static void check_sysfs(void)
+{
+	char text[8];
+	int fd = -1;
+	mock_sysfs = 1;
+	put("attr", "host\n");
+	assert(read_attr("attr", text, sizeof(text), &fd) == 4);
+	assert(fd >= 0 && (fcntl(fd, F_GETFD) & FD_CLOEXEC));
+	int saved = fd;
+	put("attr", "new\n");
+	assert(read_attr("attr", text, sizeof(text), &fd) == 3);
+	assert(fd == saved && !strcmp(text, "new"));
+	put("attr", "\n");
+	assert(!read_attr("attr", text, sizeof(text), &fd) && fd == -1);
+	assert(fcntl(saved, F_GETFD) == -1 && errno == EBADF);
+	put("attr", "");
+	assert(!read_attr("attr", text, sizeof(text), &fd) && fd == -1);
+	put("attr", "12345678");
+	assert(read_attr("attr", text, sizeof(text), &fd) < 0 && fd == -1);
+	assert(read_attr(UDC, text, sizeof(text), &fd) < 0 && fd == -1);
+	assert(!unlink("attr"));
+	mock_sysfs = 0;
+}
+
 int main(void)
 {
+	check_sysfs();
 	struct drive d = {.seen = "0:0"};
 	struct stat st;
 	put(WORKER, "echo \"$@\" >> calls\n"
@@ -65,7 +104,8 @@ int main(void)
 	put(RUN ".boot-request", "1\n");
 	ticks(&d, 3);
 	assert(!calls() && !access(PENDING, F_OK));
-	put(RUN ".boot-request", "2\n");
+	put("new-request", "2\n");
+	assert(!rename("new-request", RUN ".boot-request"));
 	ticks(&d, 3);
 	assert(!calls());
 	drive_tick(&d);
@@ -99,6 +139,11 @@ int main(void)
 	assert(calls() == 9 && access(PENDING, F_OK));
 
 	assert(mkdir(UDC "/u", 0700) == 0);
+	assert(!mkdir(UDC "/other", 0700));
+	char file[512];
+	assert(find_lun(file, sizeof(file)) < 0 && !file[0]);
+	assert(!rmdir(UDC "/other"));
+	assert(find_lun(file, 8) < 0 && !file[0]);
 	ticks(&d, 3);
 	assert(calls() == 9);
 	assert(!rename("udc-device", UDC "/u/device"));

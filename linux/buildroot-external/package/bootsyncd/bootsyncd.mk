@@ -6,7 +6,10 @@ BOOTSYNCD_LICENSE = GPL-2.0-only
 
 define BOOTSYNCD_BUILD_CMDS
 	$(TARGET_CC) $(TARGET_CFLAGS) -D_GNU_SOURCE -std=gnu11 -Wall -Wextra -Werror \
-		$(TARGET_LDFLAGS) -o $(@D)/bootsyncd $(@D)/bootsyncd.c $(@D)/network.c
+		-DBOOTSYNC_RV32 -Os -fPIC -ffreestanding -fno-stack-protector \
+		-msmall-data-limit=0 -mno-relax -mcmodel=medany \
+		$(TARGET_LDFLAGS) -nostdlib -o $(@D)/bootsyncd $(@D)/start.S \
+		$(@D)/bootsyncd.c $(@D)/network.c -Wl,--start-group -lc -lgcc -Wl,--end-group
 	$(TARGET_CC) $(TARGET_CFLAGS) -D_GNU_SOURCE -std=gnu11 -Wall -Wextra -Werror \
 		$(TARGET_LDFLAGS) -o $(@D)/link-txpower $(@D)/txpower.c
 endef

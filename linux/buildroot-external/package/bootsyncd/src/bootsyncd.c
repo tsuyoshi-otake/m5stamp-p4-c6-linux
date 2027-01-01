@@ -2,18 +2,21 @@
 /* Idle supervisor for NOMMU. Keep FAT, credential and flash operations in
  * the existing, synchronous shell worker. No shell or child on idle ticks. */
 #include <sys/stat.h>
+#include <sys/statfs.h>
+#include <linux/magic.h>
 #include <sys/types.h>
 #include <sys/wait.h>
-#include <dirent.h>
+#include <sys/syscall.h>
+#include <stddef.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
 #include "network.h"
+#include "watch-io.h"
 
 #ifndef ROOT
 #define ROOT ""
@@ -21,6 +24,7 @@
 #define RUN ROOT "/run/"
 #define IMAGE ROOT "/tmp/boot.img"
 #define UDC ROOT "/sys/class/udc"
+#define DT ROOT "/sys/firmware/devicetree/base"
 #define SEQ ROOT "/sys/module/usb_f_mass_storage/parameters/write_seq"
 #define PENDING RUN ".bootsync-pending"
 #define RESERVE RUN ".boot-reserve"
@@ -31,18 +35,60 @@ static volatile sig_atomic_t stopping;
 static void stop(int sig) { (void)sig; stopping = 1; }
 static int network_active;
 
+#ifdef BOOTSYNC_RV32
+/* Only single-threaded libc helpers are linked on the board. Use the
+ * Linux RV32 kernel signal layout (no restorer, 64 signal bits). */
+static char **boot_env;
+
+static int install_stop(int sig)
+{
+	const struct {
+		void (*handler)(int);
+		unsigned long flags, mask[2];
+	} act = {.handler = stop, .flags = SA_RESTART};
+	return syscall(SYS_rt_sigaction, sig, &act, NULL, sizeof(act.mask));
+}
+
+static int wait_tick(void)
+{
+	const long long second[2] = {1, 0};
+	return syscall(SYS_clock_nanosleep_time64, CLOCK_MONOTONIC, 0, second, NULL);
+}
+#else
+#define boot_env environ
+static int install_stop(int sig) { return signal(sig, stop) == SIG_ERR ? -1 : 0; }
+static int wait_tick(void) { sleep(1); return 0; }
+#endif
+
 /* Return the length (zero is a valid ejected LUN), or a negative error.
  * Never mistake a failed or truncated sysfs read for an ejection. */
-static int line(const char *path, char *buf, size_t size)
+static int read_attr(const char *path, char *buf, size_t size, int *cached)
 {
-	int fd = open(path, O_RDONLY);
-	if (fd < 0) return -errno;
-	ssize_t n = read(fd, buf, size);
-	close(fd);
+	/* The sysfs paths are deep on the Stamp. Reuse only descriptors,
+	 * never values. Drop an empty or failing attribute immediately.
+	 * Files in /run can be replaced by rename and must be reopened. */
+	int fd = cached ? *cached : -1;
+	if (fd < 0) {
+		fd = open(path, O_RDONLY | O_CLOEXEC);
+		if (fd < 0) return -errno;
+		struct statfs fs;
+		if (cached && !fstatfs(fd, &fs) && fs.f_type == SYSFS_MAGIC)
+			*cached = fd;
+	}
+	ssize_t n = cached && *cached >= 0 ? pread(fd, buf, size, 0) : read(fd, buf, size);
+	if (n > 0 && (size_t)n < size && buf[n - 1] == '\n') --n;
+	if (!cached || *cached < 0 || n <= 0 || (size_t)n == size) {
+		close(fd);
+		if (cached) *cached = -1;
+	}
 	if (n < 0 || (size_t)n == size) return -1;
-	if (n && buf[n-1] == '\n') --n;
 	buf[n] = 0;
 	return (int)n;
+}
+
+static int line(const char *path, char *buf, size_t size)
+{
+	return read_attr(path, buf, size, NULL);
 }
 
 static int mark(const char *path)
@@ -64,7 +110,7 @@ static int launch(char *const args[], int async)
 			dup2(fd, 0); dup2(fd, 1); dup2(fd, 2);
 			if (fd > 2) close(fd);
 		}
-		execv(args[0], args);
+		execve(args[0], args, boot_env);
 		_exit(127);
 	}
 	if (fd >= 0) close(fd);
@@ -97,7 +143,7 @@ int network_request(const char *verb, const char *args)
 	int rc = launch(argv, 1);
 	umask(mask);
 	if (rc < 0)
-		puts("[bootsync] could not launch network request");
+		watch_log("could not launch network request");
 	return rc;
 }
 
@@ -109,12 +155,13 @@ static void reap_network(void)
 	pid_t pid;
 	if (!network_active) return;
 	while ((pid = waitpid(-1, &status, WNOHANG)) > 0) {
-		if (WIFSIGNALED(status))
-			printf("[bootsync] S40network pid %ld killed by signal %d\n",
-			       (long)pid, WTERMSIG(status));
-		else if (WIFEXITED(status) && WEXITSTATUS(status))
-			printf("[bootsync] S40network pid %ld exited with status %d\n",
-			       (long)pid, WEXITSTATUS(status));
+		char msg[96];
+		if (!WIFSIGNALED(status) && (!WIFEXITED(status) || !WEXITSTATUS(status)))
+			continue;
+		format_text(msg, sizeof(msg), "S40network pid %ld %s %d", (long)pid,
+			    WIFSIGNALED(status) ? "killed by signal" : "exited with status",
+			    WIFSIGNALED(status) ? WTERMSIG(status) : WEXITSTATUS(status));
+		watch_log(msg);
 	}
 	/* Zero means at least one worker is still running. Retry on EINTR. */
 	if (pid < 0 && errno == ECHILD) network_active = 0;
@@ -129,28 +176,79 @@ static int worker(const char *action, const char *mode, const char *generation)
 
 enum ownership { UNKNOWN, LOCAL, HOST, EJECTED };
 
-/* No glob(3) or fork. The shipped gadget has exactly one LUN. Reject
- * ambiguous or partially initialized configurations. */
+/* Scan a single controller without allocating a DIR stream. Count all
+ * entries, including those in a later batch. Return 1 for one controller,
+ * 0 for none and -1 for a partial or ambiguous scan. */
+static int find_lun(char *file, size_t size)
+{
+	struct entry {
+		unsigned long long ino;
+		long long off;
+		unsigned short len;
+		unsigned char type;
+		char name[];
+	};
+	_Alignas(struct entry) char buf[512];
+	int fd = open(UDC, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (fd < 0) return errno == ENOENT ? 0 : -1;
+	int result = -1;
+	int found = 0;
+	for (;;) {
+		long n = syscall(SYS_getdents64, fd, buf, sizeof(buf));
+		if (n < 0) break;
+		if (!n) {
+			result = found;
+			break;
+		}
+		for (long pos = 0; pos < n;) {
+			struct entry *e = (struct entry *)(buf + pos);
+			size_t head = offsetof(struct entry, name);
+			if ((size_t)(n - pos) <= head || e->len <= head ||
+			    e->len > n - pos || e->len % _Alignof(struct entry) ||
+			    !memchr(e->name, 0, e->len - head)) goto out;
+			pos += e->len;
+			if (e->name[0] == '.') continue;
+			if (found) goto out;
+			int len = format_text(file, size, UDC "/%s/device/udc/%s/gadget/lun0/file",
+					      e->name, e->name);
+			if (len < 0 || (size_t)len >= size) goto out;
+			found = 1;
+		}
+	}
+out:
+	close(fd);
+	if (result != 1) file[0] = 0;
+	return result;
+}
+
+/* An empty directory alone may just mean late gadget initialization.
+ * Only the fixed Tab5 topology lets us skip future controller scans. */
+static int dt_is(const char *path, const char *value)
+{
+	char text[32];
+	return line(path, text, sizeof(text)) == (int)strlen(value) + 1 &&
+	       !strcmp(text, value);
+}
+
 static enum ownership ownership(void)
 {
+	static int lun_fd = -1;
+	static int local_only, checked;
 	static char file[512];
+	if (local_only) return LOCAL;
 	char buf[256];
 	if (!file[0]) {
-		DIR *d = opendir(UDC);
-		if (!d) return errno == ENOENT ? LOCAL : UNKNOWN;
-		struct dirent *e;
-		int count = 0;
-		while ((e = readdir(d))) {
-			if (e->d_name[0] == '.') continue;
-			int n = snprintf(file, sizeof(file), UDC "/%s/device/udc/%s/gadget/lun0/file",
-					 e->d_name, e->d_name);
-			++count;
-			if (n < 0 || (size_t)n >= sizeof(file)) count = 2;
+		int found = find_lun(file, sizeof(file));
+		if (found < 0) return UNKNOWN;
+		if (!found && !checked) {
+			checked = 1;
+			local_only = dt_is(DT "/model", "M5Stack Tab5") &&
+				dt_is(DT "/soc/usb@50040000/status", "disabled") &&
+				dt_is(DT "/soc/usb@50000000/dr_mode", "host");
 		}
-		closedir(d);
-		if (count != 1) { file[0] = 0; return count ? UNKNOWN : LOCAL; }
+		if (!found) return LOCAL;
 	}
-	int n = line(file, buf, sizeof(buf));
+	int n = read_attr(file, buf, sizeof(buf), &lun_fd);
 	if (n < 0) { file[0] = 0; return UNKNOWN; }
 	if (!n) return EJECTED;
 	return !strcmp(buf, IMAGE) ? HOST : UNKNOWN;
@@ -158,25 +256,26 @@ static enum ownership ownership(void)
 
 /* An optional counter is zero only if absent. Keep 32-bit rollover
  * independent of signed-long arithmetic. */
-static int counter(const char *path, char *value)
+static int counter(const char *path, char *value, int *cached)
 {
 	/* Check existence at open time. Read errors must not reset a counter. */
-	int n = line(path, value, 21);
+	int n = read_attr(path, value, 21, cached);
 	if (n == -ENOENT) {
 		strcpy(value, "0");
 		return 0;
 	}
-	if (n <= 0 || value[strspn(value, "0123456789")]) return -1;
+	if (n <= 0 || strspn(value, "0123456789") != (size_t)n) return -1;
 	return 0;
 }
 
 static int generation(char current[48])
 {
-	char seq[21], req[21];
-	if (counter(SEQ, seq) || counter(RUN ".boot-request", req)) return -1;
-	if ((seq[strlen(seq) - 1] - '0') & 1) return -1;
-	snprintf(current, 48, "%s:%s", seq, req);
-	return 0;
+	static int seq_fd = -1;
+	if (counter(SEQ, current, &seq_fd)) return -1;
+	size_t len = strlen(current);
+	if ((current[len - 1] - '0') & 1) return -1;
+	current[len] = ':';
+	return counter(RUN ".boot-request", current + len + 1, NULL);
 }
 
 struct drive {
@@ -207,7 +306,9 @@ static void drive_tick(struct drive *d)
 	enum ownership state = ownership();
 	if (state != d->last) {
 		static const char *const names[] = {"error", "no-drive", "host-owned", "device-owned"};
-		printf("[bootsync] ownership=%s\n", names[state]);
+		char msg[48];
+		format_text(msg, sizeof(msg), "ownership=%s", names[state]);
+		watch_log(msg);
 		d->last = state;
 	}
 	if (state == UNKNOWN) { d->quiet = 0; return; }
@@ -251,7 +352,7 @@ static void drive_tick(struct drive *d)
 		d->pending = d->attempts = 0;
 		unlink(PENDING);
 	} else if (++d->attempts > 3) {
-		puts("[bootsync] NOT saved after retries; edit again or restart bootsyncd to retry");
+		watch_log("NOT saved after retries; edit again or restart bootsyncd to retry");
 		d->pending = 0;
 	} else {
 		d->pending = 1;
@@ -260,25 +361,30 @@ static void drive_tick(struct drive *d)
 	if (state == EJECTED && !d->pending) give_back(d);
 }
 
-int main(void)
+int main(int argc, char **argv, char **envp)
 {
+	(void)argc;
+	(void)argv;
+#ifdef BOOTSYNC_RV32
+	boot_env = envp;
+#else
+	(void)envp;
+#endif
 	struct drive drive = {0};
 	struct stat st;
 	umask(077);
-	setvbuf(stdout, NULL, _IOLBF, 0);
-	signal(SIGTERM, stop);
-	signal(SIGINT, stop);
+	if (install_stop(SIGTERM) || install_stop(SIGINT)) return 1;
 	if (line(RUN ".boot-done", drive.seen, sizeof(drive.seen)) <= 0)
 		strcpy(drive.seen, "0:0");
 	if (!stat(RUN ".bootsync-seen", &st)) drive.observed = st.st_mtime;
 	drive.pending = !access(PENDING, F_OK) || !access(RUN ".boot-applying", F_OK);
 	if (mark(RUN ".bootsync-ready")) return 1;
-	puts(ownership() == LOCAL
-	     ? "[bootsync] Daemon started; boot-edit changes are saved 3 s after they are written"
-	     : "[bootsync] Daemon started; drive changes are saved 3 s after the host stops writing");
+	watch_log(ownership() == LOCAL
+	          ? "Daemon started; boot-edit changes are saved 3 s after they are written"
+	          : "Daemon started; drive changes are saved 3 s after the host stops writing");
 	unsigned log_ticks = 0;
 	while (!stopping) {
-		sleep(1);
+		if (wait_tick() < 0 && errno != EINTR) return 1;
 		if (stopping) break;
 		reap_network();
 		network_tick();

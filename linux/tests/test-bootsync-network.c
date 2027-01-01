@@ -157,6 +157,7 @@ static void traffic_test(void)
 		traffic(10, 14 + i, i);
 	fflush(stdout);
 	expect_log_count(path, "C6 traffic watch", 1);
+	expect_log_count(path, "(tx=17 rx=10 TCP retransmits=3)", 1);
 	traffic(11, 22, 7); /* RX progress re-arms the warning. */
 	for (i = 1; i <= 4; i++)
 		traffic(11, 22 + i, 7 + i);
@@ -195,15 +196,31 @@ int main(void)
 	expect_request(1, "restart", "");
 
 	(void)snprintf(path, sizeof(path), "%s/proc/esp32_sdio_h2c_obs", ROOT);
+	ticks(20); /* An absent C6 observation file is not a failed sample. */
 	write_text(path, "status=bad\n");
+	make_dir(ROOT "/run/.netapply.lock");
+	ticks(20);
+	if (rmdir(ROOT "/run/.netapply.lock") || request_count != 2)
+		fail("recovery while absent or locked");
 	ticks(17); /* Complete the two ten-second miss samples. */
 	expect_request(2, "apply", "c6link");
 
 	(void)snprintf(path, sizeof(path), "%s/run/status.txt", ROOT);
-	write_text(path, "status=AP_FAILED\n");
+	write_text(path, "wifi_mode=ap\nstatus=AP_FAILED\n");
 	(void)snprintf(path, sizeof(path), "%s/proc/esp32_sdio_h2c_obs", ROOT);
 	write_text(path, "status=ok\n");
-	ticks(110); /* Nine hold samples, then two healthy AP samples. */
+	/* A success written while still down must be invalidated within one
+	 * tick even while C6 recovery is on hold. */
+	network_tick();
+	write_text(ROOT "/run/wifi-txpower.done", "5 11\n");
+	network_tick();
+	expect_text(ROOT "/run/wifi-txpower.done", "- 11\n");
+	if (unlink(ROOT "/run/wifi-txpower.done"))
+		fail("remove marker during recovery");
+	ticks(107);
+	if (request_count != 3)
+		fail("early recovery during hold");
+	network_tick(); /* Nine hold samples, then two healthy AP samples. */
 	expect_request(3, "restart", "");
 
 	/* A DHCP-only AP failure is checked after two healthy C6 samples. It does
@@ -250,10 +267,25 @@ int main(void)
 	network_tick();
 	expect_text(ROOT "/run/wifi-txpower.done", "- 11\n");
 	write_text(ROOT "/sys/class/net/wlan0/operstate", "up\n");
-	ticks(10);
+	ticks(8); /* Two single-tick disconnects since the last multiple of ten. */
 	expect_request(7, "apply", "wifi_txpower");
 	if (request_count != 8)
 		fail("unexpected reconnect request count");
+
+	/* No marker yet. A one-second loss must clear the pending retry delay,
+	 * and the next ten-second sample must notice the reconnect. */
+	if (unlink(ROOT "/run/wifi-txpower.done"))
+		fail("remove marker before retry");
+	write_text(ROOT "/sys/class/net/wlan0/operstate", "down\n");
+	network_tick();
+	write_text(ROOT "/sys/class/net/wlan0/operstate", "up\n");
+	ticks(8);
+	if (request_count != 8)
+		fail("early TX power retry");
+	network_tick();
+	expect_request(8, "apply", "wifi_txpower");
+	if (request_count != 9)
+		fail("unexpected TX power retry count");
 	puts("PASS: bootsync network watches");
 	return 0;
 }

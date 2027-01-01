@@ -105,3 +105,8 @@ Enter だけでもシェルが起動する。起動済みのシェルは `exit` 
 端末が起動しても SSH の動作を別途検査する。計測の開始時と終了時に
 `respawn` と `inetd` の両方が存在し、同じ子 PID を監視していることを確認する。
 `binfmt_flat: reloc outside program` がある起動は測定から外し、リンク方法を確認する。
+
+`bootsyncd` の常駐部を変更したら [監視中の計測手順](linux/tests/bootsyncd-2027-01-02.md) に従い、
+`sh linux/tests/test-bootsync-native.sh` と通常起動での比較を行う。
+`/proc/PID/sched` で CPU 時間と切り替え回数を別々に確認し、USB の取り外し、
+`boot-edit` の変更検知、C6 の復旧とリンク切断の検出周期を維持する。

@@ -7,10 +7,10 @@
  * action without making this once-per-second path block.
  */
 #include "network.h"
+#include "watch-io.h"
 
 #include <ctype.h>
 #include <stdbool.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -50,6 +50,7 @@ static unsigned int ap_tries;
 static unsigned int ap_dhcp_miss;
 static unsigned int ap_dhcp_wait;
 static bool ap_dhcp_pending;
+static bool link_up;
 static unsigned int txpw_asks;
 static unsigned int txpw_wait;
 static unsigned int sta_wait;
@@ -61,23 +62,13 @@ static unsigned long traffic_tx;
 static unsigned long traffic_retrans;
 static char txpw_key[TXPW_KEY_MAX];
 
-/* Static buffers keep the tick path's stack use negligible on NOMMU. */
-static char request_line[WATCH_LINE_MAX];
-static char c6_line[WATCH_LINE_MAX];
-static char status_line[WATCH_LINE_MAX];
+/* The watches run serially. Reuse the line and log buffers across watches
+ * to keep both stack and resident data small on NOMMU. */
+static char watch_line[WATCH_LINE_MAX];
 static char ap_status[WATCH_LINE_MAX];
 static char txpw_run[WATCH_LINE_MAX];
-static char txpw_done[WATCH_LINE_MAX];
-static char txpw_applied[WATCH_LINE_MAX];
-static char txpw_state[WATCH_LINE_MAX];
 static char txpw_ifindex[WATCH_LINE_MAX];
-static char txpw_key_next[TXPW_KEY_MAX];
-static char log_buffer[WATCH_LINE_MAX * 3];
-
-static void log_line(const char *message)
-{
-	printf("[bootsync] %s\n", message);
-}
+static char log_buffer[WATCH_LOG_SIZE];
 
 static bool is_file(const char *path)
 {
@@ -114,19 +105,20 @@ static void trim(char *text)
 
 static bool read_line(const char *path, char *buffer, size_t size)
 {
-	FILE *file;
+	struct reader in;
+	bool ok;
 
 	if (size == 0)
 		return false;
 	buffer[0] = '\0';
-	file = fopen(path, "r");
-	if (!file)
+	if (reader_open(&in, path))
 		return false;
-	if (!fgets(buffer, (int)size, file)) {
-		fclose(file);
+	ok = reader_line(buffer, size, &in) != NULL;
+	reader_close(&in);
+	if (!ok) {
+		buffer[0] = '\0';
 		return false;
 	}
-	fclose(file);
 	trim(buffer);
 	return true;
 }
@@ -161,13 +153,12 @@ static bool read_ulong_field(const char *text, unsigned int wanted,
 static bool read_wlan0_packets(unsigned long *rx_packets,
 			       unsigned long *tx_packets)
 {
-	FILE *file;
+	struct reader in;
 	char *colon;
 
-	file = fopen(NETDEV_PATH, "r");
-	if (!file)
+	if (reader_open(&in, NETDEV_PATH))
 		return false;
-	while (fgets(log_buffer, sizeof(log_buffer), file)) {
+	while (reader_line(log_buffer, sizeof(log_buffer), &in)) {
 		colon = strchr(log_buffer, ':');
 		if (!colon)
 			continue;
@@ -177,12 +168,12 @@ static bool read_wlan0_packets(unsigned long *rx_packets,
 			continue;
 		if (read_ulong_field(colon + 1, 1, rx_packets) &&
 		    read_ulong_field(colon + 1, 9, tx_packets)) {
-			fclose(file);
+			reader_close(&in);
 			return true;
 		}
 		break;
 	}
-	fclose(file);
+	reader_close(&in);
 	return false;
 }
 
@@ -231,13 +222,12 @@ static bool read_ulong_field(const char *text, unsigned int wanted,
 
 static bool read_tcp_retrans(unsigned long *retrans)
 {
-	FILE *file;
+	struct reader in;
 	int retrans_index = -1;
 
-	file = fopen(SNMP_PATH, "r");
-	if (!file)
+	if (reader_open(&in, SNMP_PATH))
 		return false;
-	while (fgets(log_buffer, sizeof(log_buffer), file)) {
+	while (reader_line(log_buffer, sizeof(log_buffer), &in)) {
 		trim(log_buffer);
 		if (!has_prefix(log_buffer, "Tcp:"))
 			continue;
@@ -248,12 +238,12 @@ static bool read_tcp_retrans(unsigned long *retrans)
 		}
 		if (read_ulong_field(log_buffer + strlen("Tcp:"),
 				     (unsigned int)retrans_index, retrans)) {
-			fclose(file);
+			reader_close(&in);
 			return true;
 		}
 		break;
 	}
-	fclose(file);
+	reader_close(&in);
 	return false;
 }
 
@@ -263,7 +253,7 @@ static void traffic_watch(void)
 	unsigned long tx_packets;
 	unsigned long retrans;
 
-	if (strcmp(txpw_state, "up") != 0 || !read_wlan0_packets(&rx_packets, &tx_packets)) {
+	if (!link_up || !read_wlan0_packets(&rx_packets, &tx_packets)) {
 		traffic_valid = false;
 		traffic_stall = 0;
 		traffic_warned = false;
@@ -292,11 +282,11 @@ static void traffic_watch(void)
 		}
 		if (traffic_stall == TRAFFIC_STALL_SAMPLES && !traffic_warned) {
 			/* RetransSegs is system-wide. Never restart a link on this alone. */
-			(void)snprintf(log_buffer, sizeof(log_buffer),
-				       "C6 traffic watch: wlan0 TX advances without RX for three samples "
-				       "(tx=%lu rx=%lu TCP retransmits=%lu)",
-				       tx_packets, rx_packets, retrans);
-			log_line(log_buffer);
+			(void)format_text(log_buffer, sizeof(log_buffer),
+					  "C6 traffic watch: wlan0 TX advances without RX for three samples "
+					  "(tx=%lu rx=%lu TCP retransmits=%lu)",
+					  tx_packets, rx_packets, retrans);
+			watch_log(log_buffer);
 			traffic_warned = true;
 		}
 	} else {
@@ -313,79 +303,83 @@ static void netreq_check(void)
 	char *args;
 	if (!is_file(NETREQ_PATH))
 		return;
-	if (!read_line(NETREQ_PATH, request_line, sizeof(request_line)))
-		request_line[0] = '\0';
+	if (!read_line(NETREQ_PATH, watch_line, sizeof(watch_line)))
+		watch_line[0] = '\0';
 	/* The shell removes the request even when its read fails. */
 	unlink(NETREQ_PATH);
 
-	if (has_prefix(request_line, "reload") ||
-	    has_prefix(request_line, "restart")) {
-		log_line("network request: restart");
+	if (has_prefix(watch_line, "reload") ||
+	    has_prefix(watch_line, "restart")) {
+		watch_log("network request: restart");
 		(void)network_request("restart", "");
 		return;
 	}
-	if (!has_prefix(request_line, "apply") &&
-	    !has_prefix(request_line, "start") &&
-	    !has_prefix(request_line, "stop")) {
-		(void)snprintf(log_buffer, sizeof(log_buffer),
-			       "network request: ignoring unknown verb '%s'", request_line);
-		log_line(log_buffer);
+	if (!has_prefix(watch_line, "apply") &&
+	    !has_prefix(watch_line, "start") &&
+	    !has_prefix(watch_line, "stop")) {
+		(void)format_text(log_buffer, sizeof(log_buffer),
+				  "network request: ignoring unknown verb '%s'", watch_line);
+		watch_log(log_buffer);
 		return;
 	}
 
-	(void)snprintf(log_buffer, sizeof(log_buffer), "network request: %s", request_line);
-	log_line(log_buffer);
-	split_words(request_line, &verb, &args);
+	(void)format_text(log_buffer, sizeof(log_buffer), "network request: %s", watch_line);
+	watch_log(log_buffer);
+	split_words(watch_line, &verb, &args);
 	(void)network_request(verb, args);
 }
 
-static void txpw_tick(void)
+static void txpw_tick(bool sample)
 {
 	char *done;
 	char *value;
-	FILE *file;
+	bool have_done = false;
 
-	(void)read_line(TXPW_OPERSTATE_PATH, txpw_state, sizeof(txpw_state));
-	if (strcmp(txpw_state, "up") == 0)
+	/* While down there is no retry key left to invalidate. Only a new
+	 * success marker or a scheduled sample needs another sysfs read.
+	 * Once up, check every second, including during a recovery hold. */
+	if (!sample && !link_up) {
+		have_done = is_file(TXPW_DONE_PATH);
+		if (!have_done)
+			return;
+	}
+	link_up = read_line(TXPW_OPERSTATE_PATH, watch_line, sizeof(watch_line)) &&
+		  strcmp(watch_line, "up") == 0;
+	if (link_up)
 		return;
 	txpw_key[0] = '\0';
-	if (!is_file(TXPW_DONE_PATH) ||
-	    !read_line(TXPW_DONE_PATH, txpw_done, sizeof(txpw_done)))
+	if ((!have_done && !is_file(TXPW_DONE_PATH)) ||
+	    !read_line(TXPW_DONE_PATH, watch_line, sizeof(watch_line)))
 		return;
-	split_words(txpw_done, &done, &value);
+	split_words(watch_line, &done, &value);
 	if (strcmp(done, "-") == 0)
 		return;
-	file = fopen(TXPW_DONE_PATH, "w");
-	if (file) {
-		(void)fprintf(file, "- %s\n", value);
-		fclose(file);
-	}
+	(void)format_text(log_buffer, sizeof(log_buffer), "- %s\n", value);
+	(void)write_text(TXPW_DONE_PATH, log_buffer);
 }
 
 static void ap_watch(void)
 {
-	FILE *file;
+	struct reader in;
+
 	ap_status[0] = '\0';
-	if (is_file(C6_STATUS_PATH)) {
-		file = fopen(C6_STATUS_PATH, "r");
-		if (file) {
-			while (fgets(status_line, sizeof(status_line), file)) {
-				trim(status_line);
-				if (has_prefix(status_line, "status=")) {
-					(void)snprintf(ap_status, sizeof(ap_status), "%s",
-						       status_line + strlen("status="));
-					break;
-				}
+	if (is_file(C6_STATUS_PATH) && !reader_open(&in, C6_STATUS_PATH)) {
+		while (reader_line(watch_line, sizeof(watch_line), &in)) {
+			trim(watch_line);
+			if (has_prefix(watch_line, "status=")) {
+				(void)format_text(ap_status, sizeof(ap_status), "%s",
+						  watch_line + strlen("status="));
+				break;
 			}
-			fclose(file);
 		}
+		reader_close(&in);
 	}
 	if (strcmp(ap_status, "AP_FAILED") != 0) {
 		if (ap_tries > 0) {
-			(void)snprintf(log_buffer, sizeof(log_buffer),
-				       "SoftAP watch: network status is %s now",
-				       *ap_status ? ap_status : "unknown");
-			log_line(log_buffer);
+			(void)format_text(log_buffer, sizeof(log_buffer),
+					  "SoftAP watch: network status is %s now",
+					  *ap_status ? ap_status : "unknown");
+			watch_log(log_buffer);
 		}
 		ap_miss = 0;
 		ap_tries = 0;
@@ -400,9 +394,9 @@ static void ap_watch(void)
 	else {
 		c6_hold = 59;
 		if (ap_tries == 4)
-			log_line("SoftAP: three restarts did not help; one attempt in ten minutes from now on");
+			watch_log("SoftAP: three restarts did not help; one attempt in ten minutes from now on");
 	}
-	log_line("SoftAP did not start (status=AP_FAILED); asking S40network to restart the network");
+	watch_log("SoftAP did not start (status=AP_FAILED); asking S40network to restart the network");
 	(void)network_request("restart", "");
 }
 
@@ -433,7 +427,7 @@ static void ap_dhcp_watch(void)
 	ap_dhcp_miss = 0;
 	ap_dhcp_pending = true;
 	ap_dhcp_wait = 1;
-	log_line("SoftAP DHCP is still unavailable; asking S40network to verify it");
+	watch_log("SoftAP DHCP is still unavailable; asking S40network to verify it");
 	(void)network_request("apply", "ap_dhcp_status");
 }
 
@@ -441,7 +435,7 @@ static void txpw_watch(void)
 {
 	char *done;
 	char *applied;
-	if (strcmp(txpw_state, "up") != 0)
+	if (!link_up)
 		return;
 	txpw_run[0] = '\0';
 	if (is_file(TXPW_RUN_PATH))
@@ -449,28 +443,23 @@ static void txpw_watch(void)
 	if (txpw_run[0] == '\0') {
 		if (!is_file(TXPW_AUTO_PATH))
 			return;
-		(void)snprintf(txpw_run, sizeof(txpw_run), "%s", "auto");
+		(void)format_text(txpw_run, sizeof(txpw_run), "%s", "auto");
 	}
 	if (!read_line(TXPW_IFINDEX_PATH, txpw_ifindex, sizeof(txpw_ifindex)) ||
 	    txpw_ifindex[0] == '\0')
 		return;
-	txpw_done[0] = '\0';
-	txpw_applied[0] = '\0';
 	if (is_file(TXPW_DONE_PATH) &&
-	    read_line(TXPW_DONE_PATH, txpw_done, sizeof(txpw_done)))
-		split_words(txpw_done, &done, &applied);
-	else {
-		done = txpw_done;
-		applied = txpw_applied;
+	    read_line(TXPW_DONE_PATH, watch_line, sizeof(watch_line))) {
+		split_words(watch_line, &done, &applied);
+		if (strcmp(done, txpw_ifindex) == 0 && strcmp(applied, txpw_run) == 0) {
+			txpw_key[0] = '\0';
+			return;
+		}
 	}
-	if (strcmp(done, txpw_ifindex) == 0 && strcmp(applied, txpw_run) == 0) {
-		txpw_key[0] = '\0';
-		return;
-	}
-	(void)snprintf(txpw_key_next, sizeof(txpw_key_next), "%s:%s",
-		       txpw_ifindex, txpw_run);
-	if (strcmp(txpw_key_next, txpw_key) != 0) {
-		(void)snprintf(txpw_key, sizeof(txpw_key), "%s", txpw_key_next);
+	(void)format_text(log_buffer, sizeof(log_buffer), "%s:%s",
+			  txpw_ifindex, txpw_run);
+	if (strcmp(log_buffer, txpw_key) != 0) {
+		(void)format_text(txpw_key, sizeof(txpw_key), "%s", log_buffer);
 		txpw_asks = 0;
 		txpw_wait = 0;
 	}
@@ -482,12 +471,12 @@ static void txpw_watch(void)
 		return;
 	txpw_asks++;
 	txpw_wait = 2;
-	(void)snprintf(log_buffer, sizeof(log_buffer),
-		       "Wi-Fi link up (wlan0 ifindex %s); asking S40network for the TX power limit (%s dBm)",
-		       txpw_ifindex, txpw_run);
-	log_line(log_buffer);
+	(void)format_text(log_buffer, sizeof(log_buffer),
+			  "Wi-Fi link up (wlan0 ifindex %s); asking S40network for the TX power limit (%s dBm)",
+			  txpw_ifindex, txpw_run);
+	watch_log(log_buffer);
 	if (txpw_asks == 5)
-		log_line("Wi-Fi TX power: the fifth request on this connection; no more until it changes");
+		watch_log("Wi-Fi TX power: the fifth request on this connection; no more until it changes");
 	(void)network_request("apply", "wifi_txpower");
 }
 
@@ -495,7 +484,7 @@ static void sta_watch(void)
 {
 	if (!is_file(STA_WAIT_PATH))
 		return;
-	if (strcmp(txpw_state, "up") != 0) {
+	if (!link_up) {
 		sta_wait = 0;
 		return;
 	}
@@ -509,26 +498,29 @@ static void sta_watch(void)
 
 static void c6_watch(void)
 {
-	/* One fresh operstate sample per second, shared by all watches below.
-	 * Keep this before the ten-second gate to catch short disconnects. */
-	txpw_tick();
-	if (++c6_ticks < 10)
+	++c6_ticks;
+	txpw_tick(c6_ticks == 10 && !c6_hold);
+	if (c6_ticks < 10)
 		return;
 	c6_ticks = 0;
 	if (c6_hold > 0) {
 		c6_hold--;
 		return;
 	}
-	if (!exists(C6_OBS_PATH) || is_dir(C6_STOCK_LOCK_PATH) ||
-	    is_dir(C6_NET_LOCK_PATH)) {
+	if (is_dir(C6_STOCK_LOCK_PATH) || is_dir(C6_NET_LOCK_PATH)) {
 		traffic_valid = false;
 		return;
 	}
-	if (!read_line(C6_OBS_PATH, c6_line, sizeof(c6_line)))
-		(void)snprintf(c6_line, sizeof(c6_line), "%s", "unreadable");
-	if (strcmp(c6_line, "status=ok") == 0) {
+	if (!read_line(C6_OBS_PATH, watch_line, sizeof(watch_line))) {
+		if (!exists(C6_OBS_PATH)) {
+			traffic_valid = false;
+			return;
+		}
+		(void)format_text(watch_line, sizeof(watch_line), "%s", "unreadable");
+	}
+	if (strcmp(watch_line, "status=ok") == 0) {
 		if (c6_tries > 0)
-			log_line("C6 link answers again");
+			watch_log("C6 link answers again");
 		c6_miss = 0;
 		c6_tries = 0;
 		traffic_watch();
@@ -548,12 +540,12 @@ static void c6_watch(void)
 	else {
 		c6_hold = 59;
 		if (c6_tries == 4)
-			log_line("C6 link: three re-inits did not help; one attempt in ten minutes from now on");
+			watch_log("C6 link: three re-inits did not help; one attempt in ten minutes from now on");
 	}
-	(void)snprintf(log_buffer, sizeof(log_buffer),
-		       "C6 link is dead (%s); asking S40network to re-initialise it",
-		       c6_line);
-	log_line(log_buffer);
+	(void)format_text(log_buffer, sizeof(log_buffer),
+			  "C6 link is dead (%s); asking S40network to re-initialise it",
+			  watch_line);
+	watch_log(log_buffer);
 	(void)network_request("apply", "c6link");
 }
 

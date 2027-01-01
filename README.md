@@ -510,6 +510,11 @@ uses 20 KiB of the NOMMU pool per instance, down from 108 KiB in matched
 emulator builds. The SSH listener still restarts after two seconds. A stop
 request interrupts the delay and prevents another restart.
 
+**Drive and network monitor.** In [matched emulator tests](linux/tests/bootsyncd-2027-01-02.md)
+without `wlan0`, `bootsyncd` used 36 KiB of the NOMMU pool, down from 140 KiB.
+Its CPU time over 50 idle seconds fell from 12.82 to 4.30 ms.
+The monitor still checks for changes every second and saves after three quiet seconds.
+
 `m5-config` on the serial console (115200 baud) is the board's
 `raspi-config`: a numbered menu — type a digit, press Enter.  It
 edits the same `config.txt` / `credentials.txt` files the USB drive
