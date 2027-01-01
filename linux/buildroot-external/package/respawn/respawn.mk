@@ -7,13 +7,15 @@ RESPAWN_SITE = \
 RESPAWN_SITE_METHOD = local
 RESPAWN_LICENSE = GPL-2.0-only
 
+RESPAWN_CFLAGS = -std=gnu11 -Wall -Wextra -Werror -Os \
+	-ffreestanding -fno-builtin -fno-stack-protector -fno-pic -fno-pie \
+	-msmall-data-limit=0 -mno-relax -mcmodel=medany
+
 define RESPAWN_BUILD_CMDS
-	$(TARGET_CC) $(TARGET_CFLAGS) -std=gnu11 -Wall -Wextra -Werror \
-		$(TARGET_LDFLAGS) -o $(@D)/respawn \
-		$(@D)/respawn.c
-	$(TARGET_CC) $(TARGET_CFLAGS) -std=gnu11 -Wall -Wextra -Werror \
-		-DCONSOLE_RV32 -Os -ffreestanding -fno-builtin -fno-stack-protector \
-		-fno-pic -fno-pie -msmall-data-limit=0 -mno-relax -mcmodel=medany \
+	$(TARGET_CC) $(TARGET_CFLAGS) $(RESPAWN_CFLAGS) -DRESPAWN_RV32 \
+		$(TARGET_LDFLAGS) -nostdlib -o $(@D)/respawn \
+		$(@D)/respawn-start.S $(@D)/respawn.c
+	$(TARGET_CC) $(TARGET_CFLAGS) $(RESPAWN_CFLAGS) -DCONSOLE_RV32 \
 		$(TARGET_LDFLAGS) -nostdlib -o $(@D)/console-wait \
 		$(@D)/console-start.S $(@D)/console-wait.c
 endef

@@ -1,6 +1,7 @@
 config BR2_PACKAGE_RESPAWN
 	bool "Daemon respawn and on-demand console helpers"
 	help
-	  Restarts a daemon whenever it exits.  Replaces shell respawn
-	  loops, which on NOMMU each cost a full private copy of BusyBox.
+	  Supervises one daemon per instance using RV32 Linux syscalls.
+	  Waits for child exits or stop requests without polling or
+	  loading a private copy of the C runtime on NOMMU.
 	  Starts local login shells on the first input to each terminal.

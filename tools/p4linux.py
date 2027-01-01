@@ -123,7 +123,8 @@ def clean(text):
 
 C6_READY = "FW_SDIO_SLAVE: Using SDIO interface"
 NETWORK = "M3-lab: wlan0 appeared"
-PANIC = re.compile(r"Kernel panic|Oops:|BUG:|Guru Meditation Error|abort\(\) was called|Incompatible ESP Host-firmware")
+PANIC = re.compile(r"Kernel panic|Oops:|BUG:|Guru Meditation Error|abort\(\) was called|Incompatible ESP Host-firmware"
+                   r"|binfmt_flat: reloc outside program")
 COMMON = ["./esp-emu", "--config", "settings.json", "--log-color", "never",
           "--net", "user,net=10.0.2.0/24"]
 

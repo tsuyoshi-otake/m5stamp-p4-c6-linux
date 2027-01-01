@@ -53,6 +53,9 @@ P4 ~ # """ + "\n"
         self.assertFalse(emu.check_output("tab5", "stock", boot + emu.READY))
         self.assertFalse(emu.check_output("tab5", "stock", boot + emu.PROMPT))
         self.assertTrue(emu.check_output("tab5", "stock", boot + "no console"))
+        # A terminal can be ready even when the loader killed a service.
+        failed = boot + "binfmt_flat: reloc outside program 0x1234, killing respawn!\n" + emu.READY
+        self.assertIn("guest failure", emu.check_output("tab5", "stock", failed))
         active = boot + "TEST_TERMS_OK\n" + emu.READY + "\n~ # \nFIRST_23_/bin/vi\nLinux riscv32\nSECOND_43\n"
         self.assertFalse(emu.check_output("tab5", "console", active))
         for token in ("TEST_TERMS_OK", "~ # ", "FIRST_23_/bin/vi", "Linux riscv32", "SECOND_43"):

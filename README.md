@@ -505,6 +505,11 @@ and return to standby. Open sessions stay open without an idle timeout.
 [Emulator measurements](linux/tests/console-2027-01-02.md) show 476 KiB
 saved when all local consoles are waiting for input.
 
+**Daemon supervision.** The [RV32 supervisor](linux/tests/respawn-2027-01-02.md)
+uses 20 KiB of the NOMMU pool per instance, down from 108 KiB in matched
+emulator builds. The SSH listener still restarts after two seconds. A stop
+request interrupts the delay and prevents another restart.
+
 `m5-config` on the serial console (115200 baud) is the board's
 `raspi-config`: a numbered menu — type a digit, press Enter.  It
 edits the same `config.txt` / `credentials.txt` files the USB drive

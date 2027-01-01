@@ -100,3 +100,8 @@ Enter だけでもシェルが起動する。起動済みのシェルは `exit` 
 `init`、`inetd`、`syslogd` が計測ログに実名で1回ずつ出ていることを各時点で確認する。
 単独アプレットでは NOMMU の再実行先が `/proc/self/exe` だとプロセス名が `exe` になるため、
 `syslogd` などの `CONFIG_BUSYBOX_EXEC_PATH` と rootfs のリンクを一致させる。
+
+監視プログラムは [respawn の比較手順](linux/tests/respawn-2027-01-02.md)に従う。
+端末が起動しても SSH の動作を別途検査する。計測の開始時と終了時に
+`respawn` と `inetd` の両方が存在し、同じ子 PID を監視していることを確認する。
+`binfmt_flat: reloc outside program` がある起動は測定から外し、リンク方法を確認する。
