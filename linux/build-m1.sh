@@ -2809,8 +2809,13 @@ if $ssh_profile; then
 			exit 1
 		}
 		for link in sbin/init usr/sbin/inetd sbin/syslogd usr/sbin/udhcpd; do
-			[[ "$(readlink "${br_output}/target/${link}")" == */busybox-daemons ]] || {
-				echo "m3-lab check failed: ${link} does not point at busybox-daemons" >&2
+			case "${link}" in
+				usr/*) daemon_target="../../bin/busybox-${link##*/}" ;;
+				*) daemon_target="../bin/busybox-${link##*/}" ;;
+			esac
+			[[ -x "${br_output}/target/${link}" &&
+			   "$(readlink "${br_output}/target/${link}")" == "${daemon_target}" ]] || {
+				echo "m3-lab check failed: expected ${link} -> ${daemon_target}" >&2
 				exit 1
 			}
 		done

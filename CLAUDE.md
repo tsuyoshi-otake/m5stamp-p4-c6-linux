@@ -94,3 +94,9 @@ Wi-Fi の接続条件が異なる測定や `init=/bin/sh` の測定を混ぜな�
 端末用の常駐メモリを比べる場合は、`M5 console ready` の表示後も入力を送らない。
 Enter だけでもシェルが起動する。起動済みのシェルは `exit` で閉じるまで残る。
 [未操作時の測定と再接続テスト](linux/tests/console-2027-01-02.md)を参照。
+
+常駐デーモンを比較するときは、一体版と分割版を同じツールチェーンでビルドする。
+[デーモン別の計測結果と手順](linux/tests/daemons-2027-01-02.md)に従い、各条件で3回起動する。
+`init`、`inetd`、`syslogd` が計測ログに実名で1回ずつ出ていることを各時点で確認する。
+単独アプレットでは NOMMU の再実行先が `/proc/self/exe` だとプロセス名が `exe` になるため、
+`syslogd` などの `CONFIG_BUSYBOX_EXEC_PATH` と rootfs のリンクを一致させる。

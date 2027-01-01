@@ -1,5 +1,5 @@
 # BusyBox services for the NOMMU Dropbear inetd front-end (inetd itself is
-# in busybox-daemons, below) and for directional Wi-Fi bring-up diagnostics
+# in busybox-inetd, below) and for directional Wi-Fi bring-up diagnostics
 # (ARP/ICMP/TCP/22 on the STA iface).
 CONFIG_PASSWD=y
 CONFIG_MODPROBE=y
@@ -156,16 +156,16 @@ CONFIG_FEATURE_PREFER_APPLETS=y
 # #24: S05 hashes the per-device m5 password from credentials.txt at boot.
 CONFIG_CRYPTPW=y
 
-# #26: syslogd -s/-b in S05 (size-capped /run/messages).
+# #26: S05 needs -s/-b. The active syslogd uses busybox-daemons/syslogd.config.
 CONFIG_FEATURE_ROTATE_LOGFILE=y
 
 # #17: S05 formats the /tmp ramdisk (/dev/ram0) at boot.
 CONFIG_MKE2FS=y
 
-# #23: the resident daemons run from busybox-daemons, a minimal second
-# BusyBox (package/busybox-daemons).  Leave them out here so PREFER_APPLETS
-# cannot run them from this full image; init stays (Buildroot forces it)
-# but /sbin/init points at busybox-daemons (post-build.sh).
+# #23: package/busybox-daemons builds one binary per resident applet.
+# Leave these three out so PREFER_APPLETS cannot use this full image.
+# Buildroot requires init here. post-build.sh links /sbin/init to
+# /bin/busybox-init and installs the three corresponding daemon links.
 # CONFIG_INETD is not set
 # CONFIG_SYSLOGD is not set
 # CONFIG_UDHCPD is not set

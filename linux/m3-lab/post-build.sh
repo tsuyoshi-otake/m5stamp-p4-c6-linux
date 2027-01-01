@@ -158,24 +158,31 @@ if [ -n "${bb_links}" ]; then
 	done
 fi
 
-# Resident daemons run from the minimal busybox-daemons (#23): on NOMMU each
-# process holds a private copy of its binary's text, about 370 KB for the
-# full BusyBox.  The full image keeps the init applet (Buildroot forces it),
-# so repoint /sbin/init; linuxrc is unused (no initramfs).
-if [ -x "${TARGET_DIR}/bin/busybox-daemons" ]; then
-	rm -f "${TARGET_DIR}/linuxrc"
+# On NOMMU every daemon loads a private copy of its executable. Point
+# each link at its own BusyBox, including init (also in the full build).
+link_busybox_daemons() {
 	for link in sbin/init usr/sbin/inetd sbin/syslogd usr/sbin/udhcpd; do
+		bin="bin/busybox-${link##*/}"
+		if [ ! -f "${TARGET_DIR}/${bin}" ] || [ ! -x "${TARGET_DIR}/${bin}" ] ||
+		   [ -L "${TARGET_DIR}/${bin}" ]; then
+			echo "M3-lab: expected a standalone executable at ${bin}" >&2
+			exit 1
+		fi
 		case "${link}" in
-			usr/*) target=../../bin/busybox-daemons ;;
-			*) target=../bin/busybox-daemons ;;
+			usr/*) target="../../${bin}" ;;
+			*) target="../${bin}" ;;
 		esac
 		ln -sfn "${target}" "${TARGET_DIR}/${link}"
 	done
+	# No initramfs. Also remove the old image on incremental builds.
+	rm -f "${TARGET_DIR}/linuxrc" "${TARGET_DIR}/bin/busybox-daemons"
+}
+if [ -x "${TARGET_DIR}/bin/busybox-init" ] ||
+   { [ -n "${BR2_CONFIG:-}" ] && grep -qx 'BR2_PACKAGE_BUSYBOX_DAEMONS=y' "${BR2_CONFIG}"; }; then
+	link_busybox_daemons
 fi
 
-# #45: udhcpc keeps a lease-lifetime process; it runs from its own minimal
-# BusyBox instead of the full image (a dedicated binary, not
-# busybox-daemons, so init/inetd/syslogd do not grow).
+# #45: udhcpc stays resident to manage its lease.
 if [ -x "${TARGET_DIR}/bin/busybox-udhcpc" ]; then
 	ln -sfn ../bin/busybox-udhcpc "${TARGET_DIR}/sbin/udhcpc"
 fi
