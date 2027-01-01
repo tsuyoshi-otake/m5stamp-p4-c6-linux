@@ -31,9 +31,14 @@ inetd_running() {
 # ssh_password_auth=no in config.txt switches Dropbear to keys only (#25), but
 # only when S05 installed at least one key: a typo must not lock out SSH.
 password_auth_off() {
-	cr=$(printf '\r')
-	v=$(sed -e "s/$cr\$//" /tmp/config.txt 2>/dev/null |
-		sed -n 's/^[ 	]*ssh_password_auth[ 	]*=[ 	]*//p' | head -n1 | tr -d ' ')
+	# Replace the substitution shell with a single filter on NOMMU.
+	v=$(exec sed -n '/^[[:blank:]]*ssh_password_auth[[:blank:]]*=/{
+		s/\r$//
+		s/^[^=]*=[[:blank:]]*//
+		s/ //g
+		p
+		q
+	}' /tmp/config.txt 2>/dev/null) || return 1
 	[ "$v" = "no" ] || return 1
 	if [ ! -s /home/m5/.ssh/authorized_keys ]; then
 		printf '%s\n' "M3-lab: ssh_password_auth=no ignored: no authorized_keys installed"

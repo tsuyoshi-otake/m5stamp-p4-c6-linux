@@ -553,15 +553,45 @@ txpower_apply() {
 	return 0
 }
 
+# Read the five settings shared by config_wifi and start with one sed.
+# An explicit exec releases the substitution shell while sed runs.
+# On NOMMU every $(conf_get ...) reloads hush and sed. Reading all the
+# comments byte by byte with hush is also expensive on the stock template.
+read_wifi_settings() {
+	local fields line key seen
+	w_ssid="" w_psk="" w_mode="" w_pmf_cfg="" cfg_host=""
+	[ -f "$CFG" ] || return 0
+	# Match conf_get: only the first line can have a BOM. Preserve spaces
+	# in unquoted SSIDs and passphrases, including trailing spaces.
+	fields=$(exec sed -nE -e "1s/^$cfg_bom//" -e "s/$cfg_cr\$//" \
+		-e 's/^[[:blank:]]*//' -e '/^(wifi_ssid|wifi_psk|wifi_mode|wifi_pmf|hostname)[[:blank:]]*=/!d' \
+		-e 's/[[:blank:]]*=[[:blank:]]*/=/' \
+		-e '/^wifi_(ssid|psk)=/{s/^([^=]+=)"/\1/;s/"[[:blank:]]*$//;p;d;}' \
+		-e 's/ //g;p' "$CFG" 2>/dev/null) || return 1
+	# Keep the first occurrence even if empty. No eval or word splitting.
+	seen=" "
+	while IFS= read -r line; do
+		key=${line%%=*}
+		case "$seen" in *" $key "*) continue ;; esac
+		seen="$seen$key "
+		case "$key" in
+			wifi_ssid) w_ssid=${line#*=} ;;
+			wifi_psk) w_psk=${line#*=} ;;
+			wifi_mode) w_mode=${line#*=} ;;
+			wifi_pmf) w_pmf_cfg=${line#*=} ;;
+			hostname) cfg_host=${line#*=} ;;
+		esac
+	done <<EOF
+$fields
+EOF
+}
+
 # wifi_ssid= / wifi_psk= in config.txt generate the Wi-Fi config so users do not
 # have to write wpa_supplicant.conf (#25).  wifi_mode=ap makes it a SoftAP,
 # otherwise a station.  Invalid values are reported and ignored.
 config_wifi() {
-	[ -f "$CFG" ] || return 0
-	w_ssid=$(conf_get wifi_ssid "$CFG" "$UNQUOTE")
+	read_wifi_settings || return 1
 	[ -n "$w_ssid" ] || return 0
-	w_psk=$(conf_get wifi_psk "$CFG" "$UNQUOTE")
-	w_mode=$(conf_get wifi_mode "$CFG" "$NOSPACE")
 	case "$w_ssid$w_psk" in
 		*'"'*|*'\'*)
 			echo "M3-lab: CONFIG ERROR: wifi_ssid/wifi_psk must not contain \" or \\; using $CONF"
@@ -583,7 +613,7 @@ config_wifi() {
 	# without PMF still connect.  Opt-in until tested with the C6 firmware.
 	w_akm=WPA-PSK
 	w_pmf=""
-	if [ "$(conf_get wifi_pmf "$CFG" "$NOSPACE")" = "1" ] && [ -n "$w_psk" ]; then
+	if [ "$w_pmf_cfg" = "1" ] && [ -n "$w_psk" ]; then
 		w_akm="WPA-PSK WPA-PSK-SHA256"
 		w_pmf=1
 	fi
@@ -833,6 +863,16 @@ c6_link_ok() {
 	[ "$l" = "status=ok" ]
 }
 
+# Probe registration only. An unassociated interface is still present.
+# Avoid loading ifconfig on every poll while the C6 is coming back.
+wlan_present() {
+	if [ -d /sys/class/net ]; then
+		[ -e /sys/class/net/wlan0/ifindex ]
+	else
+		ifconfig wlan0 >/dev/null 2>&1
+	fi
+}
+
 # Bind $host again and wait up to $1 seconds for wlan0.  The card is
 # non-removable: the host looks for it once, at bind time, so the C6 must
 # have booted by then.
@@ -840,7 +880,7 @@ c6_bind_wait() {
 	echo "$host" > "$drv/bind" 2>/dev/null || true
 	r=0
 	while [ "$r" -lt "$1" ]; do
-		ifconfig wlan0 >/dev/null 2>&1 && return 0
+		wlan_present && return 0
 		net_tick 1
 		r=$((r + 1))
 	done
@@ -952,7 +992,8 @@ start() {
 			echo "ES_SDIO_CLOCK_FAIL module_param_unavailable source=$MODULE_SOURCE requested_mhz=$WANT_MHZ" >&2
 			exit 70
 		}
-		ACTUAL_PARAM_MHZ=$(cat /sys/module/esp32_sdio/parameters/clockspeed)
+		ACTUAL_PARAM_MHZ=""
+		read -r ACTUAL_PARAM_MHZ < /sys/module/esp32_sdio/parameters/clockspeed || true
 		[ "$ACTUAL_PARAM_MHZ" = "$WANT_MHZ" ] || {
 			echo "ES_SDIO_CLOCK_FAIL source=$MODULE_SOURCE requested_mhz=$WANT_MHZ module_param_mhz=$ACTUAL_PARAM_MHZ" >&2
 			exit 70
@@ -979,8 +1020,7 @@ start() {
 
 	is_ap=0
 	if [ -f "$CFG" ]; then
-		cfg_mode=$(conf_get wifi_mode "$CFG" "$NOSPACE")
-		cfg_host=$(conf_get hostname "$CFG" "$NOSPACE")
+		cfg_mode=$w_mode
 		# On a full restart after hostname= was deleted, go back to the boot name.
 		[ -n "$cfg_host" ] || read -r cfg_host < /etc/hostname 2>/dev/null || true
 		if [ -n "$cfg_host" ]; then
@@ -1003,7 +1043,7 @@ start() {
 
 	i=0
 	while [ "$i" -lt 30 ]; do
-		if ifconfig wlan0 >/dev/null 2>&1; then
+		if wlan_present; then
 			echo "M3-lab: wlan0 appeared"
 			apply_country || true
 

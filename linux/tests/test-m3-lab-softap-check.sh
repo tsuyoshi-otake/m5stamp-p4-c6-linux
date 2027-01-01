@@ -49,7 +49,8 @@ export PATH
 net_tick() { :; }
 sleep() { :; }
 stop_wpa() { :; }
-ifconfig() { return 0; }
+ifconfig() { [ "${2:-}" = down ]; }
+wlan_present() { return 0; }
 
 AP_WHY=""
 . "$tmp/funcs.sh"
@@ -337,8 +338,7 @@ fi
 : > "$tmp/drv/unbind"
 : > "$tmp/drv/bind"
 rm -f "$tmp/devmem.log" "$tmp/ifc"
-ifconfig() {
-	[ "${2:-}" = down ] && return 0
+wlan_present() {
 	n=$(cat "$tmp/ifc" 2>/dev/null || echo 0)
 	n=$((n + 1))
 	echo "$n" > "$tmp/ifc"
@@ -360,7 +360,7 @@ else
 	echo "FAIL: c6_reinit with the pulse fallback returned nonzero"
 	fails=$((fails + 1))
 fi
-ifconfig() { return 1; }
+wlan_present() { return 1; }
 if C6_MMC_DRV="$tmp/drv" C6_MODEL_FILE="$tmp/model" c6_reinit > "$tmp/reinit.out"; then
 	echo "FAIL: c6_reinit passed although wlan0 never returned"
 	fails=$((fails + 1))
@@ -369,7 +369,7 @@ else
 		echo "ok: c6_reinit fails when wlan0 never returns" ||
 		{ echo "FAIL: no-wlan0 message"; fails=$((fails + 1)); }
 fi
-ifconfig() { return 0; }
+wlan_present() { return 0; }
 echo "status=ok" > "$C6_OBS"
 
 # 12b. The source must not go back to the function-level re-probe.

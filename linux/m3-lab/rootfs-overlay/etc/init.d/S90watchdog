@@ -11,9 +11,14 @@ fi
 PIDFILE=/run/.es-watchdog.pid
 
 enabled() {
-	cr=$(printf '\r')
-	v=$(sed -e "s/$cr\$//" /tmp/config.txt 2>/dev/null |
-		sed -n 's/^[ 	]*watchdog[ 	]*=[ 	]*//p' | head -n1 | tr -d ' ')
+	# Replace the substitution shell with a single filter on NOMMU.
+	v=$(exec sed -n '/^[[:blank:]]*watchdog[[:blank:]]*=/{
+		s/\r$//
+		s/^[^=]*=[[:blank:]]*//
+		s/ //g
+		p
+		q
+	}' /tmp/config.txt 2>/dev/null) || return 1
 	[ "$v" = "1" ]
 }
 

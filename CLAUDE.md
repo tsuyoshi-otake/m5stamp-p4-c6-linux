@@ -62,3 +62,10 @@ python3 tools/p4linux.py stamp --mode sdio --image "$P4_BIN"
   エミュレーターの結果はリリース時の実機検証記録と区別する。
 
 ランチャーの判定ロジックは `python3 linux/tests/test-p4linux.py` でオフライン検証できる。
+
+## ユーザー空間の性能比較
+
+[profile-runtime.sh](linux/tools/profile-runtime.sh) を変更前後の Linux に同じ条件で配置し、
+`sh /tmp/profile-runtime.sh` を実行する。wlan0 の有無を揃え、経過時間、子プロセスを含む
+CPU tick、NOMMU プールの追加使用量を比較する。Wi-Fi 設定の読み取りを変更したときは
+コメントの多い出荷時設定も測る。[測定条件と比較結果](linux/tests/runtime-2027-01-02.md) を参照。

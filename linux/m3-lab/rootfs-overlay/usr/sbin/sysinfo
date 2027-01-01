@@ -1,23 +1,39 @@
 #!/bin/sh
 # One-shot status summary: version, uptime, memory, Wi-Fi, USB LUN, last crash.
-# Uses only commands present in the reduced BusyBox build.
+# Read short text files with builtins to avoid extra NOMMU process images.
+show_text() {
+	line=
+	while IFS= read -r line; do
+		printf '%s\n' "$line"
+	done
+	# Preserve an unterminated last line, as cat would.
+	[ -z "$line" ] || printf '%s' "$line"
+}
 
 echo "== release =="
-cat /etc/build-info 2>/dev/null || echo "unknown"
-echo "kernel: $(uname -a)"
+show_text 2>/dev/null < /etc/build-info || echo "unknown"
+printf 'kernel: '
+uname -a || echo
 
 echo "== uptime / load =="
-cat /proc/uptime /proc/loadavg 2>/dev/null
+show_text 2>/dev/null < /proc/uptime
+show_text 2>/dev/null < /proc/loadavg
 
 echo "== memory (kB) =="
-grep -E '^(MemTotal|MemFree|MemAvailable):' /proc/meminfo 2>/dev/null
+found=0
+while IFS= read -r line || [ -n "$line" ]; do
+	case "$line" in
+		MemTotal:*|MemFree:*|MemAvailable:*)
+			printf '%s\n' "$line"
+			found=$((found + 1))
+			[ "$found" -lt 3 ] || break ;;
+	esac
+done 2>/dev/null < /proc/meminfo
 
 echo "== nommu pool (bytes) =="
-# Read with builtins; the file is absent on kernels without patch 0076.
+# Absent on kernels without patch 0076.
 if [ -r /sys/kernel/board/nommu_pool ]; then
-	while IFS= read -r line; do
-		echo "$line"
-	done < /sys/kernel/board/nommu_pool
+	show_text < /sys/kernel/board/nommu_pool
 else
 	echo "nommu_pool: not available"
 fi
@@ -25,17 +41,20 @@ fi
 echo "== wake (deep sleep) =="
 # Absent on kernels without patch 0093.
 if [ -r /sys/kernel/board/wake_info ]; then
-	while IFS= read -r line; do
-		echo "$line"
-	done < /sys/kernel/board/wake_info
+	show_text < /sys/kernel/board/wake_info
 else
 	echo "wake_info: not available"
 fi
 
 echo "== wi-fi =="
-ifconfig wlan0 2>/dev/null | grep -E 'HWaddr|inet addr' || echo "wlan0: not present"
-iw dev wlan0 link 2>/dev/null | head -n 3
-[ -r /run/status.txt ] && cat /run/status.txt
+# Without a usable sysfs view, still ask the network tools.
+if [ -d /sys/class/net ] && [ -x /sys/class/net ] && [ ! -e /sys/class/net/wlan0 ]; then
+	echo "wlan0: not present"
+else
+	ifconfig wlan0 2>/dev/null | grep -E 'HWaddr|inet addr' || echo "wlan0: not present"
+	iw dev wlan0 link 2>/dev/null | head -n 3
+fi
+[ -r /run/status.txt ] && show_text < /run/status.txt
 
 echo "== usb lun =="
 /usr/sbin/usb-lun state 2>/dev/null || echo "unavailable"
@@ -46,7 +65,8 @@ dmesg 2>/dev/null | tail -n 15
 echo "== last crash =="
 # pstore records are root-only and absent in PSTORE=0 images.
 # The boot shim's CRASH_CAPSULE line is on the serial console.
-if [ -d /sys/fs/pstore ] && ls /sys/fs/pstore/* >/dev/null 2>&1; then
+set -- /sys/fs/pstore/*
+if [ -e "$1" ]; then
 	ls -l /sys/fs/pstore
 else
 	echo "no pstore record (or not root / not a pstore image)"
