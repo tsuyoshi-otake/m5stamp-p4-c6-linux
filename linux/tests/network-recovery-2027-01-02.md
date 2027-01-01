@@ -18,7 +18,7 @@ C6 が応答しないとき、復旧待ちで増える NOMMU プール使用量�
 
 ## 変更内容
 
-- [S40network](../m3-lab/rootfs-overlay/etc/init.d/S40network) は通常の起動時に
+- [S40network](https://github.com/tsuyoshi-otake/m5stamp-p4-c6-linux/blob/292728168621810f7f702d3201ef3e89a4a5d8b4/linux/m3-lab/rootfs-overlay/etc/init.d/S40network) は通常の起動時に
   ライブ設定の処理を定義する前に終了できる。起動中に変更要求が届いた場合はロックを保持し、キューを処理する。
 - `apply c6link` が単独なら、シェルでリンク状態を調べてサービスを止め、
   [復旧用プログラム](../buildroot-external/package/bootsyncd/src/c6-recover.c) に `exec` する。

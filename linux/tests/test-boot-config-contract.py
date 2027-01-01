@@ -20,7 +20,9 @@ def main() -> None:
     updater = read(
         "linux/m3-lab/rootfs-overlay/usr/sbin/update-status"
     )
-    network = read("linux/m3-lab/rootfs-overlay/etc/init.d/S40network")
+    package = ROOT / "linux/buildroot-external/package/bootsyncd"
+    src = package / "src/net"
+    network = "\n".join(p.read_text(encoding="utf-8") for p in sorted(src.glob("*.[ch]")))
     lun = read("linux/m3-lab/rootfs-overlay/usr/sbin/usb-lun")
     shim = read("linux/boot-shim/main/main.c")
     shim_contract = read("linux/boot-shim/main/boot_ab.h")
@@ -205,61 +207,32 @@ def main() -> None:
     assert "BOOT_IMG" not in updater
     assert "boot-snap.img" not in network
 
-    # #39: S40network apply KEY... exists; boot-only keys only log, unknown
-    # keys take the full restart, and applies serialise through a mkdir lock
-    # plus the pending file.  maxcpus= is read by nothing (#5), so it must
-    # not claim to apply at the next boot.
-    assert "apply)" in network and 'net_apply "$@"' in network
-    assert "ssh_password_auth|sdio_mhz|watchdog|lp_core|lp_program|lp_period|deepsleep)" in network
-    assert "ES_CONFIG: $k= changed; applies at the next boot" in network
-    assert "ES_CONFIG: maxcpus= has no effect" in network
-    assert "wifi_ssid|wifi_psk|wifi_pmf|ssid|wpa_supplicant.conf)" in network
-    assert "has no targeted apply; restarting the network" in network
-    assert "kill -HUP \"$p\"" in network
-    assert "sig_if_running udhcpc USR2" in network
-    assert "sig_if_running udhcpc USR1" in network
-    # New Stamp-P4 config templates choose /27.  The optional
-    # other-board header keeps its own defaults.
+    # Both network profiles must install the C entry point. No overlay
+    # may silently replace it with an older script after package install.
+    assert "network-init" in (package / "bootsyncd.mk").read_text()
+    assert "network-init" in post_build and "/etc/init.d/S40network" in post_build
+    assert "BR2_PACKAGE_NETWORK_MINIMAL=y" in build
+    minimal = package.parent / "network-minimal"
+    minimal_mk = (minimal / "network-minimal.mk").read_text()
+    assert "-DNET_MINIMAL" in minimal_mk and "$(TARGET_DIR)/etc/init.d/S40network" in minimal_mk
+    for overlay in ("linux/m3-lab/rootfs-overlay*", "linux/buildroot-external/board/*/rootfs-overlay"):
+        assert not list(ROOT.glob(overlay + "/etc/init.d/S40network"))
+    network += (minimal / "src/minimal.c").read_text(encoding="utf-8")
+    assert not re.search(r"\b(?:system|popen)\s*\(", network)
+    assert '"/bin/sh"' not in network
+    for applet in ("ifconfig", "devmem", "sleep", "sed", "grep"):
+        assert not re.search(rf'"/(?:usr/)?s?bin/{applet}"', network)
+    assert "SIGHUP" in network and "SIGUSR1" in network and "SIGUSR2" in network
+    assert '".netapply.lock"' in network and '".netapply.pending"' in network
+    assert "127.0.0.1" in network and "255.0.0.0" in network
+    assert "wait_seconds(" in network and "nanosleep(" in network
+    assert "/proc/sys/kernel/modprobe" in network
+    # The default /27 is applied to a new image of this board only.
     for template in (s05, post_build):
         stamp_header = template.split("dev_hdr='# Stamp-P4 Boot", 1)[1].split("'", 1)[0]
         assert "wifi_ap_prefix=27" in stamp_header.splitlines()
         assert template.count("\nwifi_ap_prefix=27") == 1
-    # Apply the selected prefix to the interface, DHCP and both status
-    # paths.  The shell test exercises selection and recovery.
-    ap = network.split("\nstart() {", 1)[1].split("# STA / managed", 1)[0]
-    assert ap.index("ap_subnet\n") < ap.index(
-        'ifconfig wlan0 192.168.4.1 netmask "$AP_MASK" up'
-    ) < ap.index('respawn -- udhcpd -f -S "$AP_DHCP_CONF"')
-    for status in ("AP_ACTIVE", "AP_DHCP_FAILED"):
-        assert f'net_status "{status}" "192.168.4.1" "$AP_MASK"' in ap
-    # A boot on a wrong PSK never started udhcpc: the HUP path that fixes the
-    # PSK must start DHCP itself, not just signal a client that is not there.
-    assert "if proc_running udhcpc; then" in network
-    # Replacing Buildroot's S40network dropped its "ifup -a": lo is brought
-    # up here or 127.0.0.1 does not exist.
-    assert "ifconfig lo 127.0.0.1 netmask 255.0.0.0 up" in network
-    assert "/run/.netapply.lock" in network
-    assert "/run/.netapply.pending" in network
-    assert 'mkdir "$NET_LOCK"' in network
-    assert 'kill -0 "$p"' in network
-    assert "net_reload_seq" in network
-    # Country and delayed station leases must select config without regenerating WPA.
-    assert "apply_country() {\n\tselect_cfg" in network
-    assert "sync_time() {\n\tselect_cfg" in network
-    assert "apply_country live" in network
-    # A deleted hostname= falls back to the boot name.
-    assert "read -r h < /etc/hostname" in network
-    # #40: wait loops use the FIFO read -t, not an external sleep; the
-    # udhcpc hook chain is sourced; the kernel modprobe helper is emptied.
-    assert "sleep 1" not in network
-    assert 'sleep "$t"' not in network
-    assert 'read -r -t "$1" _' in network
-    assert "net_tick 1" in network
-    assert "echo > /proc/sys/kernel/modprobe" in network
-    # #41: hush keeps "set -e" off after a skipped "a && b" / "a || b" and
-    # applies it to while/until conditions and "! pipe" unless patched; the
-    # patch is staged for every network image, and S40network does without
-    # "set -e" so that a failed exec cannot stop a reload half-way.
+    # #41: other init scripts still run under hush and require its fixes.
     hush_patch = read(
         "linux/m2/busybox-patches/0001-hush-set-e-fixes.patch"
     )
@@ -268,7 +241,6 @@ def main() -> None:
     assert "+\t\t    IF_HAS_KEYWORDS(pi->pi_inverted ||)\n" in hush_patch
     assert '"${script_dir}/m2/busybox-patches/"*.patch' in build
     assert '"${global_patch_stage}/busybox/"' in build
-    assert not re.search(r"^\s*set -[a-z]*e", network, re.M)
     udhcpc_script = read(
         "linux/m3-lab/rootfs-overlay/usr/share/udhcpc/default.script"
     )

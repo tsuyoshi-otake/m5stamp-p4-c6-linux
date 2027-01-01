@@ -2536,7 +2536,7 @@ echo "$out" | grep -qx ' battery: 83% Charging' &&
 # waits for the count to move.
 # The stand-in apply bumps the count three seconds after the image
 # changed -- well after the save itself is confirmed.
-s40="$repo_root/linux/m3-lab/rootfs-overlay/etc/init.d/S40network"
+s40="$repo_root/linux/buildroot-external/package/bootsyncd/src/net/net.h"
 done_f="$tmp/run/.netapply.done"
 fake_apply() { # $1 = count to write once the image has changed
 	_was=$(md5sum "$img" | cut -d' ' -f1)
@@ -2612,36 +2612,8 @@ stop_saver
 	bad "menu waited: $(echo "$out" | tail -6)"
 imgfile config.txt > "$tmp/pub/config.txt"
 
-# S40network's half: every release of the apply lock moves the count,
-# with builtins only, and a queued second request is counted once.
-sed -n '/^net_done()/,/^}/p;/^net_owns()/,/^}/p;/^net_unlock()/,/^}/p;/^net_claim()/,/^}/p;/^net_drain()/,/^}/p;/^net_queued()/,/^}/p;/^net_acquire()/,/^}/p;/^net_apply()/,/^}/p' "$s40" \
-	> "$tmp/netfuncs.sh"
-(
-	NET_LOCK="$tmp/run/.netapply.lock"
-	NET_PENDING="$tmp/run/.netapply.pending"
-	NET_DONE="$done_f"
-	net_tick() { :; }
-	net_dispatch() { echo "$*" >> "$tmp/dispatched"; }
-	. "$tmp/netfuncs.sh"
-	rm -f "$done_f" "$tmp/dispatched"
-	net_apply charger
-	a=$(cat "$done_f")
-	net_apply brightness
-	b=$(cat "$done_f")
-	echo garbage > "$done_f"
-	net_apply charger
-	c=$(cat "$done_f")
-	echo "$a $b $c $(grep -c . "$tmp/dispatched")"
-	[ -d "$NET_LOCK" ] && echo locked
-) > "$tmp/netdone.out" 2>&1
-[ "$(cat "$tmp/netdone.out")" = "1 2 1 3" ] &&
-	ok "S40network counts each finished apply; a broken count restarts at 1" ||
-	bad "net_done: $(cat "$tmp/netdone.out")"
-grep -q '^		net_done$' "$s40" &&
-	[ "$(sed -n '/^net_done()/,/^}/p' "$s40" | grep -c -E '\$\([^(]|`')" = 0 ] &&
-	ok "S40network: the count is kept without a single exec" ||
-	bad "net_done is not builtin-only or not called at the unlock"
-
+# test-network-recovery.py runs the native queue, including recovery
+# from a corrupt completion counter. Check both sides agree on the file.
 # bootsyncd's half: a save with nothing to apply moves the count itself,
 # at the very end of the import; with keys to apply it leaves that to
 # S40network.
@@ -2665,7 +2637,8 @@ awk '/^	autorun_apply$/ { a = NR }
      /^	\[ -n "\$NET_KEYS" \] \|\| apply_done$/ { d = NR }
      END { exit !(a && d && d > a && d - a <= 3) }' "$bsd" &&
 	grep -q '^APPLY_DONE="/run/.netapply.done"$' "$bsd" &&
-	grep -q '^NET_DONE=/run/.netapply.done$' "$s40" &&
+	grep -Fxq '#define RUN ROOT "/run/"' "$s40" &&
+	grep -Fxq '#define DONE RUN ".netapply.done"' "$s40" &&
 	ok "bootsyncd and S40network keep the same count, bootsyncd last in the import" ||
 	bad "apply_done is not the last step of the import, or the count files differ"
 

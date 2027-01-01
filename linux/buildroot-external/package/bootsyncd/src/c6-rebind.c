@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Standalone S40network C6 recovery after the shell has quiesced Wi-Fi.
+/* Standalone S40network C6 recovery after the controller has quiesced Wi-Fi.
  * Both boards dedicate this MMC host to the C6. Rebinding the SDIO
  * function alone would leave the card address and bus state stale. */
 #include "watch-io.h"
@@ -37,7 +37,7 @@ static int bind_wait(unsigned int seconds)
 	return 1;
 }
 
-static int reset_pulse(void)
+int reset_pulse(void)
 {
 	char model[96];
 	const char *enable, *low, *high, *mask;
@@ -66,7 +66,7 @@ static int reset_pulse(void)
 }
 
 /* 0 = recovered after pulse attempt, 1 = failed, 2 = recovered without
- * a pulse. The shell reports the preserved reset cause in the last case. */
+ * a pulse. The controller reports the preserved reset cause in the last case. */
 int c6_rebind(int dead)
 {
 	if (access(DRIVER "bind", F_OK) ||

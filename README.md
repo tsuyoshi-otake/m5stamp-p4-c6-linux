@@ -515,10 +515,12 @@ without `wlan0`, `bootsyncd` used 36 KiB of the NOMMU pool, down from 140 KiB.
 Its CPU time over 50 idle seconds fell from 12.82 to 4.30 ms.
 The monitor still checks for changes every second and saves after three quiet seconds.
 
-**C6 recovery.** In [ESP32-P4 emulator tests](linux/tests/network-recovery-2027-01-02.md) where `wlan0` stayed
-unavailable, `S40network` used **24 KiB** of extra NOMMU memory during the wait, down from 948 KiB.
-CPU time per attempt fell by 24.6%. The timeout still took about 37 seconds.
-The temporary worker exits after recovery. Idle memory use stayed the same.
+**Network startup.** `S40network` now runs as a native C program. In
+[ESP32-P4 emulator tests](linux/tests/network-native-2027-01-02.md) without `wlan0`, peak extra
+NOMMU memory at startup fell from **1,920 to 340 KiB**. CPU time fell by **64.3%**.
+The C6 recovery worker still uses 24 KiB while waiting. Idle memory stayed at 528 KiB.
+SquashFS grew by 36 KiB. The timeouts are unchanged. The new code still needs
+hardware testing with a live Wi-Fi connection.
 
 `m5-config` on the serial console (115200 baud) is the board's
 `raspi-config`: a numbered menu — type a digit, press Enter.  It

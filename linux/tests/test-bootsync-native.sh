@@ -28,7 +28,7 @@ cc=${CC:-cc}
 "$cc" $flags "$here/test-bootsync-drive.c" -o drive
 "$cc" $flags -I"$src" "$here/test-bootsync-io.c" -o io-test
 "$cc" $flags -I"$src" "$here/test-bootsync-idle.c" -o idle-test
-"$cc" $flags "$src/c6-recover.c" "$src/c6-rebind.c" -o c6-recover
+"$cc" $flags "$src/c6-recover.c" "$src/c6-rebind.c" "$src/net/gpio.c" -o c6-recover
 "$cc" $flags -I"$src" "$here/test-c6-rebind.c" -o rebind-test
 ./rebind-test
 "$cc" $flags -I"$src" "$here/test-c6-resume.c" -o resume-test

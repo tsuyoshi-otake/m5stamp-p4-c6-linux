@@ -1,0 +1,6 @@
+config BR2_PACKAGE_NETWORK_MINIMAL
+	bool
+	default y if BR2_PACKAGE_STAMP_P4_M2 && !BR2_PACKAGE_BOOTSYNCD
+	help
+	  Verify SDIO clock selection and start bounded DHCP discovery on
+	  M2/M3. The lab profile installs its own native network controller.

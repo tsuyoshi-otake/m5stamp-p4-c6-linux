@@ -111,7 +111,8 @@ Enter だけでもシェルが起動する。起動済みのシェルは `exit` 
 `/proc/PID/sched` で CPU 時間と切り替え回数を別々に確認し、USB の取り外し、
 `boot-edit` の変更検知、C6 の復旧とリンク切断の検出周期を維持する。
 
-`S40network` の変更時は [C6 復旧の比較手順](linux/tests/network-recovery-2027-01-02.md) に従い、
-`sh linux/tests/test-bootsync-native.sh` と `python3 linux/tests/test-network-recovery.py` を実行する。
-復旧要求はネットワークを停止し得るので、測定プログラムは使い捨てゲストだけに入れる。
-CPU とメモリを別々に測り、通常起動と自動復旧でもキュー・排他・完了通知を確認する。
+`S40network` の変更時は [C 版の比較手順](linux/tests/network-native-2027-01-02.md) に従い、
+`sh linux/tests/run-host-tests.sh` を実行する。M3-lab の `network-init` と M2/M3 の
+`network-minimal` を確認し、オーバーレイに旧シェル版を戻さない。
+測定は使い捨てゲストに限る。CPU とメモリを別々に測り、通常起動、設定変更、C6 復旧の
+キュー・排他・完了通知を確認する。実機の無線接続とエミュレーターのタイムアウトを区別する。

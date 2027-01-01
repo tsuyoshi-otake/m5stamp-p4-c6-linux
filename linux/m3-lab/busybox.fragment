@@ -57,7 +57,7 @@ CONFIG_RX=y
 # CONFIG_FEATURE_BC_LONG_OPTIONS is not set
 # CONFIG_FACTOR is not set
 
-# 2. IProute2 suite (~20KB) - S40network uses standard ifconfig/route/iw
+# 2. IProute2 suite (~20KB) - S40network uses interface ioctls and iw
 # CONFIG_IP is not set
 # CONFIG_IPADDR is not set
 # CONFIG_IPLINK is not set

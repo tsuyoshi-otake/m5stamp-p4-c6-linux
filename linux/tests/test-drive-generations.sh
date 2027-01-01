@@ -32,19 +32,8 @@ echo 1 > "$SEQ"
 if read_generation; then exit 1; fi
 echo 2 > "$SEQ"; read_generation
 [ "$CURRENT" = 2:1 ] && [ "$REQ_HASH" = B ] || exit 1
-sed -n '/^net_drain()/,/^}/p;/^net_queued()/,/^}/p' "$root/etc/init.d/S40network" > "$d/drain"
-. "$d/drain"
-NET_PENDING=$d/pending
-net_done() { :; }
-net_unlock() { :; }
-net_acquire() { :; }
-net_dispatch() {
-	echo "$*" >> "$d/applied"
-	if [ "$1" = first ]; then echo second > "$NET_PENDING.req.2"; fi
-}
-echo first > "$NET_PENDING.req.1"
-net_drain
-[ "$(cat "$d/applied")" = "$(printf 'first\nsecond')" ]
+# test-network-recovery.py exercises the second writer against the native
+# network queue while the first apply is in progress.
 sed -n '/^cfg_value()/,/^}/p' "$root/usr/sbin/bootsyncd" > "$d/cfg"
 . "$d/cfg"
 printf '\357\273\277  auto_reboot = no\r\nauto_reboot=yes\n' > "$d/conf"
@@ -61,7 +50,7 @@ CFG_VALUE=stale
 if cfg_value "$d/conf" auto_reboot; then exit 1; fi
 [ -z "$CFG_VALUE" ]
 if cfg_value "$d/no-file" auto_reboot; then exit 1; fi
-echo "PASS: generation, ownership, queue and config"
+echo "PASS: generation, ownership and config"
 
 : > "$RUN_DIR/.bootsync-ready"
 if save_result B 2>"$d/error"; then exit 1; fi

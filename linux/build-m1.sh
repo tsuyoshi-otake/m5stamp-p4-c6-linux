@@ -388,7 +388,7 @@ path.write_text(text, encoding="utf-8", newline="\n")
 PY
 fi
 if ! $network_profile; then
-	# The shared board overlay contains the network bring-up scripts used by
+	# The shared board overlay and network-minimal provide the services for
 	# M2/M3.  They are not harmless in M1: S40network starts a background
 	# wlan0/DHCP wait loop even when the driver is absent, consuming process
 	# slots and obscuring a bounded SMP test.  M1 also has no writable /var,
@@ -2212,6 +2212,15 @@ profile_fail_closed_after_rootfs() {
 	local target="${br_output}/target"
 
 	if $network_profile; then
+		if ! $lab_profile; then
+			if ! grep -Fqx -- "BR2_PACKAGE_NETWORK_MINIMAL=y" "$config" ||
+				[[ ! -x "${target}/etc/init.d/S40network" ]] ||
+				[[ -L "${target}/etc/init.d/S40network" ]] ||
+				[[ "$(head -c 4 "${target}/etc/init.d/S40network")" != bFLT ]]; then
+				echo "profile gate failed: native M2/M3 S40network missing" >&2
+				exit 1
+			fi
+		fi
 		grep -Fqx -- "BR2_PACKAGE_ESP_HOSTED_NG=y" "$config" || {
 			echo "profile gate failed: network profile has no ESP-Hosted package" >&2
 			exit 1
@@ -2243,6 +2252,16 @@ profile_fail_closed_after_rootfs() {
 			exit 1
 		}
 		if $lab_profile; then
+			if [[ "$(readlink "${target}/etc/init.d/S40network")" != ../../usr/lib/board/network-init ]]; then
+				echo "m3-lab rootfs check failed: S40network does not point to network-init" >&2
+				exit 1
+			fi
+			for required in "${target}/usr/lib/board/network-init" "${target}/usr/lib/board/c6-recover"; do
+				if [[ ! -x "$required" || "$(head -c 4 "$required")" != bFLT ]]; then
+					echo "m3-lab rootfs check failed: missing native executable: ${required}" >&2
+					exit 1
+				fi
+			done
 			for required in \
 				"${target}/etc/init.d/S45bootsync" \
 				"${target}/usr/sbin/bootsyncd" \
@@ -2612,6 +2631,11 @@ if $network_profile; then
 	make "${make_args[@]}" esp-hosted-ng-dirclean
 	make "${make_args[@]}" wpa_supplicant-dirclean
 	make "${make_args[@]}" busybox-dirclean
+	# The non-lab S40network shares the module loader and process helpers
+	# with bootsyncd, outside its own local-site source checksum.
+	if ! $lab_profile; then
+		make "${make_args[@]}" network-minimal-dirclean
+	fi
 fi
 if $ssh_profile; then
 	# Dropbear's localoptions header is appended during its extract hook.  A

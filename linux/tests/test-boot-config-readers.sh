@@ -7,10 +7,10 @@ d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
 sed -n '/^config_value()/,/^}/p; /^[[:space:]]*lp_markers=/p; /^[[:space:]]*lp_cr=/p; /^[[:space:]]*lp_bom=/p; /^[[:space:]]*lp_tab=/p' "$init/S05tmpfs" |
 	sed 's|/tmp/config.txt|"$d/config"|g' > "$d/lp"
-sed -n '/^cfg_markers=/,/^NOSPACE=/p' "$init/S40network" > "$d/wifi"
 . "$d/lp"
-. "$d/wifi"
 
+# Native S40network parsing (BOM, duplicate keys, CRLF, quotes, country
+# and spacing) is exercised directly in test-wifi-snapshot.sh.
 # S05 uses defaults when the file or key is absent.
 v=$(config_value lp_program)
 test -z "$v"
@@ -34,11 +34,6 @@ printf '\357\273\277\tlp_program = counter bin \r\nlp_period = 08s\r\n\357\273\2
 test "$(config_value lp_program)" = 'counter bin'
 test "$(config_value lp_period)" = 08s
 test "$(config_value lp_core)" = always
-
-printf '\357\273\277  wifi_ssid = "alpha beta"  \r\nwifi_ssid=ignored\nwifi_pmf= 1 \r\ncountry= j p\r\n' > "$d/config"
-test "$(conf_get wifi_ssid "$d/config" "$UNQUOTE")" = 'alpha beta'
-test "$(conf_get wifi_pmf "$d/config" "$NOSPACE")" = 1
-test "$(conf_get country "$d/config" "${NOSPACE}y/abcdefghijklmnopqrstuvwxyz/ABCDEFGHIJKLMNOPQRSTUVWXYZ/;")" = JP
 
 sed -n '/^read_build_date()/,/^}/p' "$init/S05tmpfs" > "$d/date"
 . "$d/date"

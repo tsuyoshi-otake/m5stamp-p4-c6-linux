@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Disposable guest images only. This invokes S40network apply c6link,
+/* Disposable guest images only. This invokes S40network start or apply,
  * which can stop networking and reset the radio. Run time and mem
  * separately with the automatic link watcher disabled. */
 #define _GNU_SOURCE
@@ -79,6 +79,8 @@ int main(int argc, char **argv)
 	}
 	int mem = !strcmp(argv[1], "mem");
 	char *args[] = {NETWORK, "apply", argc > 2 ? argv[2] : "c6link", NULL};
+	const char *action = args[2];
+	if (!strcmp(action, "start")) { args[1] = "start"; args[2] = NULL; }
 	int nullfd = open("/dev/null", O_RDWR);
 	int pool = open(POOL, O_RDONLY | O_CLOEXEC);
 	int locked = !access(LOCK, F_OK);
@@ -125,7 +127,7 @@ int main(int argc, char **argv)
 	printf("NPROBE %s %s pid=%ld rc=%d elapsed_us=%lu cpu_us=%lu user_us=%lu sys_us=%lu "
 	       "base=%ld peak=%ld extra=%ld stable=%ld stable_extra=%ld stable_us=%lu "
 	       "owner=%ld samples=%lu errors=%lu end=%ld done_before=%ld done_after=%ld lock=%d\n",
-	       argv[1], args[2], (long)pid, code, elapsed, user+sys, user, sys,
+	       argv[1], action, (long)pid, code, elapsed, user+sys, user, sys,
 	       base, mem ? high : -1L, mem ? high-base : -1L, stable, stable < 0 ? -1L : stable-base,
 	       stable_us, owner, samples, failures, end, before, after, !access(LOCK,F_OK));
 	return code;

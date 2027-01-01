@@ -3,6 +3,8 @@
 # For grouped reads, use sh /tmp/profile-runtime.sh batch [old-m5-config]
 # For the drive import helpers, use sh /tmp/profile-runtime.sh sync
 # For settings, use sh /tmp/profile-runtime.sh settings /tmp/fixture.txt
+# To measure the C parser, compile profile-network-config.c for the guest,
+# set PROFILE_NETWORK_CONFIG to the executable path and use the default mode.
 # Never invoke a service or touch the live configuration or watchdog.
 set -e
 
@@ -238,26 +240,24 @@ if [ "${1:-}" = settings ]; then
 fi
 
 init=/etc/init.d
-sed -n '/^cfg_markers=/,/^NOSPACE=/p; /^read_wifi_settings()/,/^}/p; /^config_wifi()/,/^}/p; /^wlan_present()/,/^}/p' "$init/S40network" > "$dir/src"
+# The C parser helper is test-only and does not generate a live WPA file.
+# Give its measurement a separate label from the old full_wifi shell test.
+if [ -n "${PROFILE_NETWORK_CONFIG:-}" ]; then
+	[ -x "$PROFILE_NETWORK_CONFIG" ] || exit 2
+else
+	echo "Set PROFILE_NETWORK_CONFIG to include the native Wi-Fi parser measurement"
+fi
+: > "$dir/src"
 sed -n '/^cached_comm=/p; /^running()/,/^}/p' /usr/sbin/watchdog-feed >> "$dir/src"
 sed -n '/^password_auth_off()/,/^}/p' "$init/S85ssh" >> "$dir/src"
 sed -n '/^enabled()/,/^}/p' "$init/S90watchdog" >> "$dir/src"
-sed "s|/run/wpa_cfg.conf|$dir/wpa|g; s|/tmp/config.txt|$dir/config|g; s|/home/m5/.ssh/authorized_keys|$dir/keys|g" "$dir/src" > "$dir/functions"
+sed "s|/tmp/config.txt|$dir/config|g; s|/home/m5/.ssh/authorized_keys|$dir/keys|g" "$dir/src" > "$dir/functions"
 . "$dir/functions"
 
 CFG=$dir/config
 printf '\357\273\277\t wifi_ssid \t=  "example = AP "  \r\nwifi_mode= a p \r\n wifi_psk = "12345678"\r\nwifi_pmf= 1 \r\nhostname=board\r\nwatchdog=1\r\nssh_password_auth=yes\r\nwifi_ssid=unused\n' > "$CFG"
-if command -v read_wifi_settings >/dev/null; then
-	full_wifi() { config_wifi >/dev/null; cfg_mode=$w_mode; }
-else
-	# Original start() read two more fields after config_wifi.
-	full_wifi() {
-		config_wifi >/dev/null
-		cfg_mode=$(conf_get wifi_mode "$CFG" "$NOSPACE")
-		cfg_host=$(conf_get hostname "$CFG" "$NOSPACE")
-	}
-	wlan_present() { ifconfig wlan0 >/dev/null 2>&1; }
-fi
+native_wifi_read() { "$PROFILE_NETWORK_CONFIG" "$CFG"; }
+wlan_present() { [ -e /sys/class/net/wlan0/ifindex ]; }
 
 PROC_ROOT=$dir/procs
 n=100
@@ -271,19 +271,19 @@ watch() { running inetd; }
 info() { /usr/sbin/sysinfo >/dev/null; }
 flags() { enabled && ! password_auth_off; }
 probe() { wlan_present || :; }
-full_wifi
-[ "$w_ssid" = "example = AP " ] && [ "$cfg_mode" = ap ] && [ "$w_pmf" = 1 ] &&
-	[ "$cfg_host" = board ] && [ "$w_psk" = 12345678 ] && [ "$CONF" = "$dir/wpa" ] || exit 1
-grep -q 'ieee80211w=1' "$dir/wpa"
 if wlan_present; then echo 'wlan0 present'; else echo 'wlan0 absent'; fi
 
 for round in 1 2 3; do
 	run info 10
-	run full_wifi 10
+	if [ -n "${PROFILE_NETWORK_CONFIG:-}" ]; then run native_wifi_read 10; fi
 	run watch 50
 	run flags 10
 	run probe 30
 done
 
-sample_memory 8 info full_wifi flags probe
+if [ -n "${PROFILE_NETWORK_CONFIG:-}" ]; then
+	sample_memory 8 info native_wifi_read flags probe
+else
+	sample_memory 8 info flags probe
+fi
 echo 'PASS runtime'

@@ -12,7 +12,6 @@
 #define LOCK_DIR ROOT "/run/.netapply.lock"
 #define LOCK LOCK_DIR "/pid"
 #define NETWORK ROOT "/etc/init.d/S40network"
-#define DEVMEM ROOT "/sbin/devmem"
 
 int c6_rebind(int dead);
 static char **env;
@@ -65,21 +64,6 @@ void wait_seconds(unsigned int seconds)
 #endif
 }
 
-int poke(const char *address, const char *mask)
-{
-	char *args[] = {DEVMEM, (char *)address, "32", (char *)mask, NULL};
-	pid_t pid = vfork();
-	if (!pid) {
-		execve(args[0], args, env);
-		_exit(127);
-	}
-	if (pid < 0) return 1;
-	int status;
-	while (waitpid(pid, &status, 0) < 0)
-		if (errno != EINTR) return 1;
-	return !WIFEXITED(status) || WEXITSTATUS(status);
-}
-
 int main(int argc, char **argv, char **envp)
 {
 	if (argc != 2 || (strcmp(argv[1], "dead") && strcmp(argv[1], "alive")))
@@ -98,7 +82,7 @@ int main(int argc, char **argv, char **envp)
 		if (!still_owner()) return 1;
 	}
 	/* bootsyncd defers retries while the directory exists. Keep the
-	 * pending request but release our own lock if the shell cannot load. */
+	 * pending request but release our own lock if the controller cannot load. */
 	if (still_owner() && !unlink(LOCK)) (void)rmdir(LOCK_DIR);
 	recovery_log("M3-lab: cannot resume S40network after C6 re-init");
 	return 1;
