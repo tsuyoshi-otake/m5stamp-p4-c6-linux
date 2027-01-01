@@ -134,21 +134,26 @@ handler also runs in C. **Hardware validation is pending.** For an existing
 Stamp-P4 installation, use the partition ZIP inside `release-assets` and
 follow the [board checklist](docs/v0.6.12-hardware-checklist.md). The full 16 MiB image overwrites settings.
 
-| ESP32-P4 emulator measurement | Previous build | Native services |
-| --- | ---: | ---: |
-| Idle process pool, consoles waiting, no `wlan0` | 528 KiB | **176 KiB** |
-| `init` + `inetd` + `syslogd`, included above | 428 KiB | 76 KiB |
-| Station DHCP client, bound | 192 KiB | 32 KiB |
-| SoftAP DHCP server, listening | 168 KiB | 28 KiB |
-| Applying an IPv4 lease, sampled extra memory | 984 KiB | 132 KiB |
-| Applying an IPv4 lease, median CPU time | 26.996 ms | 1.727 ms |
+| ESP32-P4 emulator | BusyBox comparison | Native C comparison | v0.6.12 candidate |
+| --- | ---: | ---: | ---: |
+| Idle process pool, consoles waiting, no `wlan0` | 528 KiB | 176 KiB | **184 KiB** |
+| `init` + `inetd` + `syslogd`, included above | 428 KiB | 76 KiB | **84 KiB** |
+| Station DHCP client, bound | 192 KiB | 32 KiB | **32 KiB** |
+| SoftAP DHCP server, listening | 168 KiB | 28 KiB | **32 KiB** |
+| Applying an IPv4 lease, sampled extra memory | 984 KiB | 132 KiB | **152 KiB** |
+| Applying an IPv4 lease, median CPU time | 26.996 ms | 1.727 ms | **1.806 ms** |
 
-The baseline already had the [C network startup](linux/tests/network-native-2027-01-02.md)
-and separate BusyBox service binaries. Idle memory fell by **352 KiB**.
-The three always-on services accumulated zero CPU time in all six 50-second
-idle windows. DHCP roles were measured separately on loopback, outside
-the idle test. BusyBox still supplies the shell, one-shot time sync and
-maintenance commands. See [all measurements and limitations](linux/tests/services-2027-01-02.md).
+The first two columns compare the same test environment with the
+[C network startup](linux/tests/network-native-2027-01-02.md). Replacing
+the separate BusyBox services saved **352 KiB** at idle. The candidate
+column uses the executables from the Actions build, with probes added to
+a disposable copy. Its toolchain and root filesystem differ. The three
+always-on services recorded zero CPU time over 50 seconds in every test.
+DHCP roles were measured separately on loopback, outside the idle window.
+BusyBox still supplies the shell, one-shot time sync and maintenance commands.
+
+See the [controlled comparison](linux/tests/services-2027-01-02.md) and
+[candidate checks and SHA-256](docs/v0.6.12-hardware-checklist.md#candidate-verification).
 
 ### v0.6.11 on hardware
 
