@@ -1,0 +1,64 @@
+# M5Stamp P4 + Stamp-AddOn C6 の Linux 開発
+
+## 実機に書き込む前の動作確認
+
+リポジトリ直下で [tools/p4linux.py](tools/p4linux.py) を実行する。ホストは
+x86_64 Linux、Python 3.9 以上、curl を使用する。P4 と C6 の同時実行には
+Node.js 24 も使う。初回に公式配布物を取得して SHA-256 を照合する。
+実機のフラッシュや eFuse への書き込みは行わない。
+
+```sh
+# 配布版の起動、最小構成での自動テスト、対話シェル
+python3 tools/p4linux.py stamp --mode stock
+python3 tools/p4linux.py stamp --mode check
+python3 tools/p4linux.py stamp --mode shell
+
+# C6 単体、P4 と C6 の SDIO 通信、wlan0 の生成まで要求する試験
+python3 tools/p4linux.py --mode c6
+python3 tools/p4linux.py stamp --mode sdio
+python3 tools/p4linux.py stamp --mode hosted
+```
+
+**変更の検証には対象コミットから作った 16 MiB の結合済みイメージを指定する。**
+`--image` を省略すると [v0.6.11](https://github.com/tsuyoshi-otake/m5stamp-p4-c6-linux/releases/tag/v0.6.11)
+の配布版が使われる。配布版だけで確認した結果を、作業中のコードの合格として扱わない。
+
+```sh
+# P4_BIN は展開済みの全フラッシュイメージのパス
+python3 tools/p4linux.py stamp --mode stock --image "$P4_BIN"
+python3 tools/p4linux.py stamp --mode check --image "$P4_BIN"
+python3 tools/p4linux.py stamp --mode sdio --image "$P4_BIN"
+```
+
+| モード | 確認する内容 |
+| --- | --- |
+| `stock` | イメージをそのまま起動し、USB Serial/JTAG で Linux、機種名、OverlayFS、/boot、シェルプロンプトを確認する。USB 経由の対話入力は未確認。 |
+| `check` / `shell` | 一時コピーの DTB で `init=/bin/sh` に切り替え、UART0 を使う。check は SMP、CPU online が `0-1`、/tmp の読み書き、MicroPython の `123 * 321 == 39483` を確認する。通常の init や起動サービスは通らない。 |
+| `c6` | C6 の ESP-Hosted-NG が SDIO スレーブの初期化に到達することを確認する。 |
+| `sdio` | Linux の SDIO カード認識、CMD52 の応答、非ゼロの CMD53 の読み書き、C6 が初期化要求を受けたこと、Linux のプロンプトを確認する。 |
+| `hosted` | 上記に加え `M3-lab: wlan0 appeared` を要求する。インターフェース初期化が失敗したら非ゼロで終了する。 |
+
+## エミュレーターの条件と限界
+
+- [ESP Emulator v1.7.0](https://github.com/espressif/esp-emulator/releases/tag/v1.7.0)
+  を使用する。P4 は旧 ROM `esp32p4_rev0_rom.elf`、仮想 eFuse rev 1.3、
+  PSRAM 32 MiB。配布版のカーネルは Linux 7.2.11 NOMMU、2 コア SMP。
+- C6 の既定値は [Espressif の NG 1.0.6](https://github.com/espressif/esp-hosted/releases/tag/release/ng-1.0.6)
+  の `esp32c6/sdio_only`。このリポジトリ独自の C6 パッチは含まない。
+  パッチの検証には [linux/m2/build-c6.sh](linux/m2/build-c6.sh) でビルドし、
+  同一ビルドの結合済み C6 イメージと ELF を `--c6-image "$C6_BIN" --c6-elf "$C6_ELF"`
+  で指定する。単体の `network_adapter.bin` は結合済みイメージの代わりには使えない。
+- 同時実行では [tools/p4-sdio.mjs](tools/p4-sdio.mjs) が公式 WASM 版を2個起動する。
+  Stamp-P4 は GPIO42 で C6 をリセットする。カード認識ログのため一時 DTB の loglevel を 4 から 7 に上げる。
+  仮想カードの CIS（カード識別情報）を補い、CMD53 の応答が全ゼロの場合は
+  長さなどを確認して C6 の送信 DMA にある実データを読み取る。実機の電気的特性や転送時間は再現しない。
+- 2027-01-02 の配布版検証では `stock`、`check`、`c6`、`sdio` が合格した。
+  mmc0 の認識後、C6 の起動通知 40 バイトと P4 の初期化要求 20 バイトを確認した。
+  **`hosted` は未合格。** `Command[0x1] timed out` の後に `wlan0 did not appear` が出る。
+  `ES_SDIO_LOAD_OK` だけでは C6 接続の証拠にならない。
+  Wi-Fi、SoftAP、DHCP、SSH 疎通、USB ストレージは実機で別途検証する。
+- 結果は `p4-results/` に保存される。テスト対象のコミット、イメージの SHA-256、
+  モード、到達点を記録する。認証情報を含む生の初回起動ログは公開しない。
+  エミュレーターの結果はリリース時の実機検証記録と区別する。
+
+ランチャーの判定ロジックは `python3 linux/tests/test-p4linux.py` でオフライン検証できる。
