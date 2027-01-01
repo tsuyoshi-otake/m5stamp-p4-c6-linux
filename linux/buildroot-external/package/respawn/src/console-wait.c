@@ -32,7 +32,11 @@ static void backoff(void)
 #include <unistd.h>
 #include <sys/syscall.h>
 #define tty_ioctl(fd, request, arg) syscall(SYS_ioctl, fd, request, arg)
-#define tty_write write
+static int tty_write(int fd, const char *buf, unsigned size)
+{
+	ssize_t n = write(fd, buf, size);
+	return n < 0 ? -errno : (int)n;
+}
 #define tty_execve execve
 static int wait_key(struct pollfd *fd)
 {
@@ -40,6 +44,20 @@ static int wait_key(struct pollfd *fd)
 }
 static void backoff(void) { sleep(1); }
 #endif
+
+/* Finish short writes, but keep the console usable if output fails. */
+static void message(int fd, const char *buf, unsigned size)
+{
+	while (size) {
+		int n = tty_write(fd, buf, size);
+		if (n == -EINTR)
+			continue;
+		if (n <= 0)
+			return;
+		buf += n;
+		size -= n;
+	}
+}
 
 static void wait_for_input(void)
 {
@@ -57,7 +75,7 @@ static void wait_for_input(void)
 	term.c_cc[VTIME] = 0;
 	if (tty_ioctl(0, TCSETS, &term) < 0)
 		return;
-	tty_write(1, ready, sizeof(ready) - 1);
+	message(1, ready, sizeof(ready) - 1);
 	while (wait_key(&fd) == -EINTR)
 		;
 	term.c_lflag = flags;
@@ -76,7 +94,7 @@ int main(int argc, char **argv, char **envp)
 	(void)argv;
 	wait_for_input();
 	tty_execve(CONSOLE_SHELL, shell, envp);
-	tty_write(2, error, sizeof(error) - 1);
+	message(2, error, sizeof(error) - 1);
 	backoff(); /* Avoid a tight init respawn loop on low memory. */
 	return 127;
 }

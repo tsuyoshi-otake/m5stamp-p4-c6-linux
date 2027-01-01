@@ -31,6 +31,23 @@ int main(int argc, char **argv) {
 """
 
 
+# Simulate a signal, then a stream that only accepts short writes.
+SHORT_WRITE = r"""
+#include <errno.h>
+#include <unistd.h>
+extern ssize_t __real_write(int, const void *, size_t);
+ssize_t __wrap_write(int fd, const void *buf, size_t n) {
+    static int interrupted;
+    if (!interrupted) {
+        interrupted = 1;
+        errno = EINTR;
+        return -1;
+    }
+    return __real_write(fd, buf, n > 3 ? 3 : n);
+}
+"""
+
+
 class ConsoleWait(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -42,6 +59,10 @@ class ConsoleWait(unittest.TestCase):
         subprocess.run(flags + ["-x", "c", "-", "-o", stub], input=STUB, text=True, check=True)
         subprocess.run(flags + [f'-DCONSOLE_SHELL="{stub}"', PACKAGE / "src/console-wait.c",
                                 "-o", cls.binary], check=True)
+        cls.interrupted = Path(d.name) / "interrupted"
+        subprocess.run(flags + [f'-DCONSOLE_SHELL="{stub}"', PACKAGE / "src/console-wait.c",
+                                "-Wl,--wrap=write", "-x", "c", "-", "-o", cls.interrupted],
+                       input=SHORT_WRITE, text=True, check=True)
         cls.env = dict(os.environ, CONSOLE_TEST="passed")
 
     def wait_for(self, fd, marker):
@@ -53,7 +74,7 @@ class ConsoleWait(unittest.TestCase):
                 self.fail(f"missing {marker!r} in {buf!r}")
             buf += os.read(fd, 1024)
 
-    def exercise_tty(self, first, rest):
+    def exercise_tty(self, first, rest, binary=None):
         master, slave = os.openpty()
         self.addCleanup(os.close, master)
         self.addCleanup(os.close, slave)
@@ -63,10 +84,10 @@ class ConsoleWait(unittest.TestCase):
         settings[6][termios.VTIME] = 7
         termios.tcsetattr(slave, termios.TCSANOW, settings)
         original = termios.tcgetattr(slave)
-        with subprocess.Popen([self.binary], stdin=slave, stdout=slave, stderr=slave,
+        with subprocess.Popen([binary or self.binary], stdin=slave, stdout=slave, stderr=slave,
                               env=self.env) as p:
             try:
-                self.wait_for(master, b"M5 console ready")
+                self.wait_for(master, b"M5 console ready - type a command or press Enter")
                 self.assertFalse(termios.tcgetattr(slave)[3] & (termios.ICANON | termios.ECHO))
                 os.write(master, first)
                 self.wait_for(master, f"login {p.pid}".encode())
@@ -84,6 +105,9 @@ class ConsoleWait(unittest.TestCase):
 
     def test_pasted_command(self):
         self.exercise_tty(b"xyz\r", b"")
+
+    def test_interrupted_and_short_writes(self):
+        self.exercise_tty(b"xyz\r", b"", self.interrupted)
 
     def test_no_tty(self):
         result = subprocess.run([self.binary], input=b"xyz\n", capture_output=True,
