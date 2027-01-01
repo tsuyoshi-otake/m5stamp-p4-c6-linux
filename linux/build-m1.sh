@@ -2246,6 +2246,7 @@ profile_fail_closed_after_rootfs() {
 			for required in \
 				"${target}/etc/init.d/S45bootsync" \
 				"${target}/usr/sbin/bootsyncd" \
+				"${target}/usr/sbin/console-wait" \
 				"${target}/usr/sbin/usb-lun" \
 				"${target}/usr/sbin/update-status"; do
 				[[ -x "$required" ]] || {

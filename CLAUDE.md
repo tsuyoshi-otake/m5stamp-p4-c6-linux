@@ -27,15 +27,17 @@ python3 tools/p4linux.py stamp --mode hosted
 # P4_BIN は展開済みの全フラッシュイメージのパス
 python3 tools/p4linux.py stamp --mode stock --image "$P4_BIN"
 python3 tools/p4linux.py stamp --mode check --image "$P4_BIN"
+python3 tools/p4linux.py stamp --mode console --image "$P4_BIN"
 python3 tools/p4linux.py stamp --mode sdio --image "$P4_BIN"
 ```
 
 | モード | 確認する内容 |
 | --- | --- |
-| `stock` | イメージをそのまま起動し、USB Serial/JTAG で Linux、機種名、OverlayFS、/boot、シェルプロンプトを確認する。USB 経由の対話入力は未確認。 |
+| `stock` | イメージをそのまま起動し、USB Serial/JTAG で Linux、機種名、OverlayFS、/boot、端末の待機表示または従来のシェルプロンプトを確認する。USB 経由の対話入力は未確認。 |
+| `console` | 検証用の一時コピーで各端末の起動先を順に UART0 へ変更。通常の init で最初の1文字、ログイン環境、`exit` 後のコマンドを検証する。実機の入力デバイスは対象外。 |
 | `check` / `shell` | 一時コピーの DTB で `init=/bin/sh` に切り替え、UART0 を使う。check は SMP、CPU online が `0-1`、/tmp の読み書き、MicroPython の `123 * 321 == 39483` を確認する。通常の init や起動サービスは通らない。 |
 | `c6` | C6 の ESP-Hosted-NG が SDIO スレーブの初期化に到達することを確認する。 |
-| `sdio` | Linux の SDIO カード認識、CMD52 の応答、非ゼロの CMD53 の読み書き、C6 が初期化要求を受けたこと、Linux のプロンプトを確認する。 |
+| `sdio` | Linux の SDIO カード認識、CMD52 の応答、非ゼロの CMD53 の読み書き、C6 が初期化要求を受けたこと、Linux の端末待機表示または従来のプロンプトを確認する。 |
 | `hosted` | 上記に加え `M3-lab: wlan0 appeared` を要求する。インターフェース初期化が失敗したら非ゼロで終了する。 |
 
 ## エミュレーターの条件と限界
@@ -88,3 +90,7 @@ CPU tick、NOMMU プールの追加使用量を比較する。Wi-Fi 設定の読
 通常の init で起動する。[アイドル測定手順](linux/tests/idle-2027-01-02.md)に従って
 C6 の復旧中と待機中を分け、CPU tick と測定用シェルを除いた NOMMU プール使用量を比較する。
 Wi-Fi の接続条件が異なる測定や `init=/bin/sh` の測定を混ぜない。
+
+端末用の常駐メモリを比べる場合は、`M5 console ready` の表示後も入力を送らない。
+Enter だけでもシェルが起動する。起動済みのシェルは `exit` で閉じるまで残る。
+[未操作時の測定と再接続テスト](linux/tests/console-2027-01-02.md)を参照。

@@ -9,7 +9,7 @@ import p4linux as emu
 
 class SmokeTest(unittest.TestCase):
     def test_timeout_or_boot_prompt_alone_is_not_success(self):
-        for mode in ("stock", "check", "sdio", "hosted", "c6"):
+        for mode in ("stock", "check", "console", "sdio", "hosted", "c6"):
             self.assertTrue(emu.check_output("stamp", mode, "~ # "))
 
     def test_c6_needs_the_adapter_transport(self):
@@ -35,6 +35,8 @@ P4 ES_SDIO_LOAD_OK
 P4 ~ # """ + "\n"
         check = lambda text: emu.check_output("tab5", "sdio", text)
         self.assertFalse(check(log))
+        self.assertFalse(check(log.replace("~ # ", emu.READY)))
+        self.assertTrue(check(log.replace("P4 ~ # ", "C6 " + emu.READY)))
         self.assertTrue(emu.check_output("stamp", "sdio", log))
         self.assertTrue(emu.check_output("tab5", "hosted", log))
         self.assertFalse(emu.check_output("tab5", "hosted", log + emu.NETWORK))
@@ -44,6 +46,45 @@ P4 ~ # """ + "\n"
             with self.subTest(token=token):
                 self.assertTrue(check(log.replace(token, "-")))
         self.assertTrue(check(log + "Kernel panic"))
+
+    def test_waiting_is_not_an_interactive_session(self):
+        boot = ("Linux version 7.2.11\nMachine model: M5Stack Tab5\n"
+                "ES_OVERLAY COMPLETE\nES_BOOT_FAT OK:\n")
+        self.assertFalse(emu.check_output("tab5", "stock", boot + emu.READY))
+        self.assertFalse(emu.check_output("tab5", "stock", boot + emu.PROMPT))
+        self.assertTrue(emu.check_output("tab5", "stock", boot + "no console"))
+        active = boot + "TEST_TERMS_OK\n" + emu.READY + "\n~ # \nFIRST_23_/bin/vi\nLinux riscv32\nSECOND_43\n"
+        self.assertFalse(emu.check_output("tab5", "console", active))
+        for token in ("TEST_TERMS_OK", "~ # ", "FIRST_23_/bin/vi", "Linux riscv32", "SECOND_43"):
+            self.assertTrue(emu.check_output("tab5", "console", active.replace(token, "")))
+        for tty in ("tty1", "ttyGS1"):
+            self.assertIn(f"s/^{tty}::/ttyS0::/", emu.console_boot(tty))
+        with self.assertRaises(ValueError):
+            emu.console_boot("tty2")
+
+    def test_two_logins_require_a_second_ready_signal(self):
+        # Act like an emulator. A second command before the next login
+        # or the loss of the first byte must not pass the interactive test.
+        script = """
+import sys
+print('boot\\nTEST_TERMS_OK', flush=True)
+print(sys.argv[1], flush=True)
+assert sys.stdin.buffer.read(1) == b'e'
+if sys.argv[1] != '~ # ': print('~ # ', flush=True)
+assert sys.stdin.buffer.read(3) == b'cho'
+while sys.stdin.buffer.read(1) != b'\\r': pass
+print('FIRST_23_/bin/vi\\nLinux riscv32\\n~ # ', flush=True)
+assert sys.stdin.buffer.read(5) == b'exit\\r'
+if sys.argv[2] == 'good':
+    print(sys.argv[1], flush=True)
+    assert sys.stdin.buffer.read(4) == b'echo'
+print('SECOND_43', flush=True)
+"""
+        for ready in (emu.READY, emu.PROMPT):
+            for case in ("good", "bad"):
+                cmd = [sys.executable, "-c", script, ready, case]
+                rc, output, err = emu.drive_console(cmd, Path(__file__).parent, 5, True)
+                self.assertEqual(rc == 0, case == "good", (output, err))
 
     def test_redacts_console_credentials(self):
         self.assertEqual(emu.clean("safe\r\nES_CREDENTIALS NEW: ...\npsk = ..."),

@@ -498,6 +498,13 @@ esptool.py --chip esp32p4 --port COM10 --baud 460800 \
 
 ### 4. Settings menu
 
+**On-demand local console.** On builds with this change, the USB serial console starts
+a login shell on the first keystroke. At `M5 console ready`, start typing a
+command or press Enter for the shell prompt. Use `exit` to free the shell
+and return to standby. Open sessions stay open without an idle timeout.
+[Emulator measurements](linux/tests/console-2027-01-02.md) show 476 KiB
+saved when all local consoles are waiting for input.
+
 `m5-config` on the serial console (115200 baud) is the board's
 `raspi-config`: a numbered menu — type a digit, press Enter.  It
 edits the same `config.txt` / `credentials.txt` files the USB drive

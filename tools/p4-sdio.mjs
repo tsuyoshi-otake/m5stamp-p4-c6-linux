@@ -147,7 +147,8 @@ function emit(chip, text) {
     const line = /credential|pass(word|phrase|wd)|ssid\s*[:=]|psk\s*[:=]|secret|private key/i.test(s)
       ? '[credentials redacted]' : s;
     process.stdout.write(chip + ' ' + line + '\n');
-    if (chip === 'P4' && line.startsWith('~ # ')) {
+    if (chip === 'P4' && (line.startsWith('~ # ') ||
+        line === 'M5 console ready - type a command or press Enter')) {
       process.stdout.write('', () => process.exit(0));
     }
   }

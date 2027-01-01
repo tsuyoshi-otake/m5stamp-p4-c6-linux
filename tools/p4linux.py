@@ -4,7 +4,9 @@ import argparse
 import gzip
 import hashlib
 from pathlib import Path
+import os
 import platform
+import select
 import re
 import shutil
 import struct
@@ -83,7 +85,7 @@ def unpack(archive, name, target):
             raise ValueError("Not a regular archive member")
         target.write_bytes(tar.extractfile(member).read())
 
-def uart_image(raw):
+def uart_image(raw, command=SHELL):
     """Rewrite /chosen/bootargs in a temporary DTB. All other partitions stay identical."""
     start = 0xf10000
     size = 0x10000
@@ -100,7 +102,7 @@ def uart_image(raw):
     if old.count(b"init=/sbin/init") != 1 or not old.endswith(b"\0"):
         raise ValueError("Unexpected kernel arguments")
     new = old[:-1].replace(b"init=/sbin/init", b"init=/bin/sh").replace(b"loglevel=4", b"loglevel=7")
-    new += b' -- -c "' + SHELL.encode("ascii") + b'"\0'
+    new += b' -- -c "' + command.encode("ascii") + b'"\0'
     aligned = (n+3) & ~3
     padded = new + bytes(-len(new) % 4)
     change = len(padded) - aligned
@@ -139,12 +141,86 @@ def c6_flash(cache):
     return bytes(flash)
 
 
+READY = "M5 console ready - type a command or press Enter"
+PROMPT = "~ # "
+
+
+def console_boot(tty):
+    """Keep init and its real startup files. Route just one console to UART0."""
+    if tty not in ("ttyGS1", "tty1"):
+        raise ValueError("Unexpected console")
+    return ("export PATH=/bin:/sbin:/usr/bin:/usr/sbin; mount -t tmpfs tmpfs /tmp && "
+            f"sed s/^{tty}::/ttyS0::/ /etc/inittab >/tmp/terms && "
+            "mount -o bind /tmp/terms /etc/inittab && umount /tmp && "
+            "echo >/dev/ttyS0 && echo TEST_TERMS_OK >/dev/ttyS0 && exec /sbin/init")
+
+
+def drive_console(cmd, wd, timeout, interactive):
+    """Stop stock at either readiness signal. On UART test two real sessions."""
+    end = time.monotonic() + timeout
+    output = bytearray()
+    offset = 0
+
+    def expect(*strings):
+        nonlocal offset
+        while True:
+            for token in strings:
+                pos = output.find(token, offset)
+                if pos >= 0:
+                    offset = pos + len(token)
+                    return token
+            left = end - time.monotonic()
+            if left <= 0 or not select.select([proc.stdout], [], [], left)[0]:
+                raise TimeoutError
+            data = os.read(proc.stdout.fileno(), 4096)
+            if not data:
+                raise EOFError
+            output.extend(data)
+
+    def send(data):
+        proc.stdin.write(data)
+        proc.stdin.flush()
+
+    with tempfile.TemporaryFile() as errors, subprocess.Popen(
+            cmd, cwd=wd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors) as proc:
+        rc = 0
+        try:
+            if interactive:
+                expect(b"\nTEST_TERMS_OK")
+            ready = expect(READY.encode(), PROMPT.encode())
+            if interactive:
+                send(b"e")
+                if ready == READY.encode():
+                    expect(PROMPT.encode())
+                send(b"cho FIRST_$((11+12))_$EDITOR; uname -sm\r")
+                expect(b"\nFIRST_23_/bin/vi")
+                expect(b"\nLinux riscv32")
+                # Consume the prompt of the first session before testing respawn.
+                expect(PROMPT.encode())
+                send(b"exit\r")
+                expect(ready)
+                send(b"echo SECOND_$((31+12))\r")
+                expect(b"\nSECOND_43")
+        except (TimeoutError, EOFError, BrokenPipeError):
+            rc = 1
+        finally:
+            proc.kill()
+            proc.wait()
+        errors.seek(0)
+        return rc, bytes(output), errors.read()
+
+
 def check_output(board, mode, log):
     if mode == "c6":
         expected = ["network_adapter", "NG-1.0.6.0.1", C6_READY]
+    elif mode == "console":
+        # Kernel messages go to USB, not the test UART. The board model
+        # is checked in the DTB before launch and uname runs in the shell.
+        expected = ["\nTEST_TERMS_OK", "\nFIRST_23_/bin/vi", "\nLinux riscv32",
+                    "\nSECOND_43", PROMPT]
     elif mode in ("stock", "sdio", "hosted"):
         expected = ["Linux version ", "Machine model: " + MODELS[board],
-                    "ES_OVERLAY COMPLETE", "ES_BOOT_FAT OK:", "~ # "]
+                    "ES_OVERLAY COMPLETE", "ES_BOOT_FAT OK:"]
         if mode in ("sdio", "hosted"):
             expected += [C6_READY, "NG-1.0.6.0.1", "FW_MAIN: Start Data Path",
                          "FW_MAIN: INIT Interface command", "ES_SDIO_LOAD_OK",
@@ -164,8 +240,10 @@ def check_output(board, mode, log):
                 errors.append("CMD53 "+direction)
         if not re.search(r"^BRIDGE CMD52 count=\d+ ack=1$", log, re.M):
             errors.append("CMD52")
-        if not re.search(r"^P4 ~ # ", log, re.M):
-            errors.append("Linux shell prompt")
+    if mode in ("stock", "sdio", "hosted"):
+        prefix = "" if mode == "stock" else "P4 "
+        if not any(line.startswith((prefix + PROMPT, prefix + READY)) for line in log.splitlines()):
+            errors.append("Linux console ready")
     if PANIC.search(log):
         errors.append("guest failure")
     if mode == "hosted" and any(x in log for x in (
@@ -218,7 +296,7 @@ def verbose_boot(raw):
     return raw[:start+i] + args + raw[start+end:]
 
 
-def run(board, mode, wd, raw, args):
+def run(board, mode, wd, raw, args, tty=None):
     paired = mode in ("sdio", "hosted")
     if paired:
         (wd/"p4.bin").write_bytes(verbose_boot(raw))
@@ -232,7 +310,10 @@ def run(board, mode, wd, raw, args):
         name = "c6"
     else:
         stock = mode == "stock"
-        (wd/"p4.bin").write_bytes(raw if stock else uart_image(raw))
+        if mode == "console" and MODELS[board].encode() + b"\0" not in raw[0xf10000:0xf20000]:
+            raise ValueError("Board model does not match the image DTB")
+        command = console_boot(tty) if mode == "console" else SHELL
+        (wd/"p4.bin").write_bytes(raw if stock else uart_image(raw, command))
         cmd = COMMON + ["--chip", "esp32p4", "--firmware", "p4.bin",
                         "--rom", "rev0.elf", "--efuse", "rev1.3.efuse",
                         "--psram-size", "32M", "--console", "usb-jtag" if stock else "uart0"]
@@ -245,13 +326,16 @@ def run(board, mode, wd, raw, args):
         if mode == "check":
             for trigger, command in COMMANDS:
                 cmd += ["--inject-on", trigger, "--inject", command + r"\n"]
-        marker = "~ # " if stock else "micropython 39483"
-        name = board+"-"+mode
-    if not paired:
+        marker = "micropython 39483"
+        name = board+"-"+mode+("-"+tty if tty else "")
+    if not paired and mode not in ("stock", "console"):
         cmd += ["--exit-on", marker, "--timeout", str(args.timeout)+"s"]
     print(name, "starting", flush=True)
     start = time.monotonic()
-    rc, data, err = capture(cmd, wd, args.timeout)
+    if mode in ("stock", "console"):
+        rc, data, err = drive_console(cmd, wd, args.timeout, mode == "console")
+    else:
+        rc, data, err = capture(cmd, wd, args.timeout)
     path = args.logs / (name+".log")
     log = save(path, data)
     missing = check_output(board, mode, log)
@@ -271,8 +355,8 @@ def run(board, mode, wd, raw, args):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("board", choices=["stamp", "tab5", "both"], default="both", nargs="?")
-    p.add_argument("--mode", choices=["all","stock","check","shell","c6","sdio","hosted"], default="all",
-                   help="all runs stock and check. c6 tests the slave, sdio tests the two-way handshake, hosted also requires wlan0.")
+    p.add_argument("--mode", choices=["all","stock","check","shell","console","c6","sdio","hosted"], default="all",
+                   help="all runs stock and check. console tests first input and exit via UART0. c6 tests the slave, sdio tests the two-way handshake, hosted also requires wlan0.")
     p.add_argument("--timeout", type=int, default=240, help="seconds per automated test")
     p.add_argument("--cache", type=Path, default=Path.home()/".cache"/"p4linux-emu")
     p.add_argument("--logs", type=Path, default=Path("p4-results"))
@@ -324,7 +408,9 @@ def main():
                 verify(raw, IMAGES[board])
             print(board, "SHA-256", hashlib.sha256(raw).hexdigest())
             for mode in (["stock","check"] if args.mode == "all" else [args.mode]):
-                passed = run(board, mode, wd, raw, args) and passed
+                ports = ["ttyGS1", "tty1"] if board == "tab5" else ["ttyGS1"]
+                for tty in (ports if mode == "console" else [None]):
+                    passed = run(board, mode, wd, raw, args, tty) and passed
     return 0 if passed else 1
 
 

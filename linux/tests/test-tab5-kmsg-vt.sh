@@ -70,7 +70,7 @@ grep -q 'loglevel=4' "$repo_root/linux/dts/esp32p4-m5stamp-p4.dts" &&
 grep -q '^tty2:' "$inittab" &&
 	bad "inittab starts something on tty2" ||
 	ok "nothing runs on tty2"
-grep -q '^tty1::respawn:-/bin/sh$' "$inittab" &&
+grep -q '^tty1::respawn:-/usr/sbin/console-wait$' "$inittab" &&
 	ok "the panel shell is still on tty1" ||
 	bad "tty1 shell line changed"
 

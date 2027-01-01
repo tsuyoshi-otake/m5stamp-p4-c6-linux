@@ -1,5 +1,6 @@
 config BR2_PACKAGE_RESPAWN
-	bool "Stamp-P4 daemon respawn helper"
+	bool "Daemon respawn and on-demand console helpers"
 	help
 	  Restarts a daemon whenever it exits.  Replaces shell respawn
 	  loops, which on NOMMU each cost a full private copy of BusyBox.
+	  Starts local login shells on the first input to each terminal.

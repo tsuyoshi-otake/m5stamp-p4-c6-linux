@@ -71,7 +71,7 @@ memory() {
 		size=$1
 		number "$size" && [ "$size" -gt 0 ] || continue
 		case "${tail%% *}" in
-			'(init)'|'(sh)'|'(syslogd)'|'(mdnsd)'|'(respawn)'|'(inetd)'|'(bootsyncd)'|'(S40network)')
+			'(init)'|'(sh)'|'(syslogd)'|'(mdnsd)'|'(console-wait)'|'(respawn)'|'(inetd)'|'(bootsyncd)'|'(S40network)')
 				name=${tail%% *} ;;
 			*) name='(other)' ;;
 		esac
