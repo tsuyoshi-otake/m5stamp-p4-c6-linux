@@ -145,6 +145,10 @@ or create `/run/m5sh` for the next local login. `/run/m5sh-hush` overrides
 both until removed or rebooted. SSH logins and scripts keep their shell.
 The native time client is the default. `NTP_NATIVE=0` selects BusyBox ntpd.
 
+The [kernel experiments](linux/tests/kernel-lab.md) include optional idle, memory,
+SDIO and [RISC-V Zbb reserve scan benchmarks](linux/tests/reserve-bench.md).
+Release defaults remain unchanged.
+
 The [RV32 Zbb experiment](linux/tests/rv32-2027-01-02.md) is opt-in for
 compatible chips. [Kernel sizing](linux/tests/kernel-size-2027-01-02.md) and
 [SquashFS measurements](linux/tests/squashfs-2027-01-02.md) document
