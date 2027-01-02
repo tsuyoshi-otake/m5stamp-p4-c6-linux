@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Shared read-only snapshot for get, list and the native menu. */
 #include "read.h"
+#include "console.h"
 
 enum source { CONFIG, CREDENTIALS, PUBLIC_KEY };
 struct key { const char *name; unsigned char source, secret; };
@@ -82,7 +83,25 @@ const char *cfg_env(const char *name, const char *fallback)
 
 int cfg_is_ssh(void)
 {
-	return cfg_env("SSH_CONNECTION", NULL) || cfg_env("SSH_TTY", NULL);
+	return cfg_env("SSH_CONNECTION", NULL) || cfg_env("SSH_TTY", NULL) ||
+	       cfg_env("SSH_CLIENT", NULL);
+}
+
+int cfg_recovery_console(void)
+{
+	char path[96];
+	if (cfg_is_ssh()) return 0;
+#ifdef CFG_RAW
+	struct termios term;
+	if (ioctl(0, TCGETS, &term) || ioctl(1, TCGETS, &term)) return 0;
+	long n = raw_call(__NR_readlinkat, AT_FDCWD, "/proc/self/fd/0", path, sizeof(path));
+#else
+	if (!isatty(0) || !isatty(1)) return 0;
+	ssize_t n = readlink("/proc/self/fd/0", path, sizeof(path));
+#endif
+	if (n <= 0 || (size_t)n >= sizeof(path)) return 0;
+	path[n] = 0;
+	return cfg_console_device(path);
 }
 
 int cfg_path(char *out, const char *dir, const char *name)

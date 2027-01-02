@@ -112,6 +112,11 @@ def test(root):
         assert status == (1 if board == "1" else 64)
         if board == "1":
             assert b"local console" in err
+    # A non-PTY Dropbear command can arrive without SSH_* in the environment.
+    env.pop("SSH_CONNECTION")
+    if board == "1":
+        assert b"local console" in run(NATIVE, ("check-c6", "/missing"))[2]
+        assert b"Recovery (experimental)" not in run(NATIVE, ("menu",), b"0\n")[1]
 
     (root / "run/.boot-nosave").write_text("host test\n")
     before = cfg.read_bytes()

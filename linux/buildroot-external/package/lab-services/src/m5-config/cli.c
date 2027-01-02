@@ -146,7 +146,7 @@ int main(int argc, char **argv, char **envp)
 	if (!strcmp(op, "check-c6") || !strcmp(op, "restore-c6")) {
 		char path[CFG_PATH];
 		if (argc != 3) return usage();
-		if (cfg_is_ssh()) return error("use a local console, not SSH", 1);
+		if (!cfg_recovery_console()) return error("use a local console, not SSH", 1);
 		if (cfg_path(path, cfg_env("M5CFG_ETC_BOARD", "/etc/board"), "default-hostname") ||
 		    !cfg_access(path, 4) || !cfg_access("/etc/init.d/S40network", 1))
 			return error("C6 recovery is Tab5 only", 1);

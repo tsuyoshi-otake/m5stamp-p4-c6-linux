@@ -310,7 +310,7 @@ static int supports_recovery(void)
 {
 #if M5_TAB5
 	char path[M_PATH];
-	return !cfg_is_ssh() &&
+	return cfg_recovery_console() &&
 		menu_path(path, cfg_env("M5CFG_ETC_BOARD","/etc/board"), "default-hostname", "") &&
 		!access(path, R_OK) && !access(M5_NETWORK, X_OK);
 #else

@@ -53,3 +53,34 @@ grep -q '"\$M5CFG_NATIVE_CLI" set' "$build/drive.sh"
 printf '%s\n' '[ "$fails" -eq 0 ]' >> "$build/drive.sh"
 M5CFG_TEST_ROOT="$linux/.." TMPDIR="$build" sh "$build/drive.sh"
 echo "PASS: native m5-config CLI, batch, menu and writer (M5_TAB5=$tab5)"
+
+# Local-only recovery must agree with the network service on tty device names.
+cat > "$build/device.c" <<'C'
+#include <string.h>
+#include "console.h"
+int main(void)
+{
+	return !cfg_console_device("/dev/console") || !cfg_console_device("/dev/ttyGS1") ||
+	       !cfg_console_device("/dev/tty1") || cfg_console_device("/dev/tty") ||
+	       cfg_console_device("/dev/pts/1") || cfg_console_device("/dev/ttyGS") ||
+	       cfg_console_device("/dev/tty1extra") || cfg_console_device("pipe:[111]");
+}
+C
+"${HOSTCC:-cc}" -Wall -Wextra -Werror -I"$src" "$build/device.c" -o "$build/device"
+"$build/device"
+
+# Repeat the overlay step in a disposable tree, including an incremental run.
+TARGET_DIR=$build/root
+mkdir -p "$TARGET_DIR/usr/bin" "$TARGET_DIR/usr/lib/board"
+cp "$reference" "$TARGET_DIR/usr/bin/m5-config"
+for bin in cli write menu; do
+	cp "$cli" "$TARGET_DIR/usr/lib/board/m5-config-$bin"
+done
+sed -n '/^# Install the native CLI after the overlay/,/^ln -sf .*m5-config-cli /p' \
+	"$linux/m3-lab/post-build.sh" > "$build/install"
+for pass in 1 2; do
+	# shellcheck source=/dev/null
+	. "$build/install"
+	cmp "$TARGET_DIR/usr/bin/m5-config" "$cli"
+	cmp "$TARGET_DIR/usr/lib/board/m5-config-legacy" "$reference"
+done

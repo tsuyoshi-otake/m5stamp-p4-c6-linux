@@ -80,6 +80,7 @@ echo writer-ok
     assert "Recovery (experimental)" not in out and "Stock bundle directory" not in out
     assert out.count("You are on SSH") == 2
     assert "Recovery (experimental)" not in play("0\n", SSH_TTY="/dev/pts/1")
+    assert "You are on SSH" in play("1\n1\nno\n0\n0\n", SSH_CLIENT="test")
     out = play("7\n2\n\n1\n\n0\n0\n")
     assert "scan failed" in out and "AA:BB:CC:DD:EE:01: this keyboard" in out
     assert "AA:BB:CC:DD:EE:77" not in out
