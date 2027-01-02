@@ -1485,6 +1485,14 @@ else
 		exit 1
 	fi
 fi
+# Keep the stock profile unless a single scheduler experiment is requested.
+case "${P4_KERNEL_TRIM:-none}" in
+	none) ;;
+	bfq|kyber|both)
+		$lab_profile || { echo 'P4_KERNEL_TRIM requires m3-lab' >&2; exit 1; }
+		python3 "${script_dir}/tools/trim-schedulers.py" "$kernel_config_fragment" "$P4_KERNEL_TRIM" ;;
+	*) echo 'P4_KERNEL_TRIM must be none/bfq/kyber/both' >&2; exit 1 ;;
+esac
 cat >"${dts_stage}/espressif/Makefile" <<EOF
 # SPDX-License-Identifier: GPL-2.0-only
 dtb-\$(CONFIG_ARCH_ESPRESSIF) += ${dts_base}.dtb
@@ -2756,6 +2764,9 @@ target_march=$(awk '$1 == "-march=" { print $2 }' <<<"$target_flags")
 }
 
 kernel_config="${br_output}/build/linux-custom/.config"
+if [[ "${P4_KERNEL_TRIM:-none}" != none ]]; then
+	python3 "${script_dir}/tools/trim-schedulers.py" "$kernel_config" "$P4_KERNEL_TRIM" --check
+fi
 for expected in \
 	"CONFIG_32BIT=y" \
 	"# CONFIG_MMU is not set" \
