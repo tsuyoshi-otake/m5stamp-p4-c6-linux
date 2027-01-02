@@ -65,6 +65,10 @@ P4 ~ # """ + "\n"
         ap = "P4 M3-lab: SoftAP started [redacted]\n"
         dhcp = "P4 M3-lab: udhcpd ready on wlan0 (192.168.4.1)\n"
         self.assertFalse(strict(dhcp + ap))
+        for failure in ("Command[0x19] timed out", "Command[0xA] timed out",
+                        "read_packet: Failed to read data - -22", "RX counter unstable"):
+            self.assertTrue(strict(dhcp + ap + "P4 " + failure))
+        self.assertFalse(strict(dhcp + ap + "BRIDGE length=256 nonzero=0"))
         self.assertTrue(strict(ap))
         self.assertTrue(strict(ap + dhcp.replace("P4 ", "C6 ")))
         self.assertTrue(strict(dhcp + ap + "P4 [status] status=AP_DHCP_FAILED"))

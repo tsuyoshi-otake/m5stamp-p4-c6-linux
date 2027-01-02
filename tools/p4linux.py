@@ -251,6 +251,8 @@ def check_output(board, mode, log, *, require_dhcp=False):
             "wlan0 did not appear", "network interface init failed", "Command[0x1] timed out")):
         errors.append("network initialization failed")
     if require_dhcp:
+        if re.search(r'Command\[0x[0-9a-fA-F]+\] timed out|read_packet: Failed to read data|RX counter unstable', log):
+            errors.append("SDIO transfer failed despite AP startup")
         for marker in ("M3-lab: SoftAP started", "M3-lab: udhcpd ready on wlan0"):
             if not any(line.startswith("P4 " + marker) for line in log.splitlines()):
                 errors.append(marker)
