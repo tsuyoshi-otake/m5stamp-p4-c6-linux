@@ -425,6 +425,18 @@ if [[ ",${P4_KERNEL_LAB:-}," == *,pace,* ]]; then
 	cp "$script_dir/experiments/0053-sdio-wait.patch" "$external_root/package/esp-hosted-ng/"
 fi
 
+case ",${P4_KERNEL_LAB:-}," in
+	*,q200,*|*,q128,*|*,q96,*)
+		case ",$P4_KERNEL_LAB," in
+			*,q96,*) stop=96; resume=24 ;;
+			*,q128,*) stop=128; resume=32 ;;
+			*) stop=200; resume=40 ;;
+		esac
+		sed -e "s/^+#define TX_MAX_PENDING_COUNT    200$/+#define TX_MAX_PENDING_COUNT    $stop/" \
+		    -e "s/^+#define TX_RESUME_THRESHOLD     40$/+#define TX_RESUME_THRESHOLD     $resume/" \
+		    "$script_dir/experiments/0054-sdio-queue.patch" > "$external_root/package/esp-hosted-ng/0054-sdio-queue.patch" ;;
+esac
+
 # Experimental A/B control: omit only the bounded probe-time BOOT_POLL patch
 # from the disposable BR2_EXTERNAL copy.  The checked-in series stays intact,
 # so 0005's delayed manual esp_process_new_packet_intr() receive path and all

@@ -49,3 +49,4 @@ assert 'HIGH_RES_TIMERS' not in settings('pace')
 assert len(settings('novector,novendor')) == 5
 assert settings('direct,frag1')['SQUASHFS_FRAGMENT_CACHE_SIZE'] == '1'
 rejects(settings, 'tiny,standard')
+rejects(settings, 'q128,q96')

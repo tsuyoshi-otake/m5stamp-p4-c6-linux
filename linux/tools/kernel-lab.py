@@ -23,6 +23,7 @@ GROUPS = [
     {'direct': dict(SQUASHFS_FILE_CACHE='n', SQUASHFS_FILE_DIRECT='y')},
     {'frag1': dict(SQUASHFS_EMBEDDED='y', SQUASHFS_FRAGMENT_CACHE_SIZE='1')},
     {'tiny': dict(SLUB_TINY='y'), 'standard': dict(SLUB_TINY='n')},
+    {f'q{n}': dict(MMC='y') for n in (96, 128, 200)},
 ]
 
 

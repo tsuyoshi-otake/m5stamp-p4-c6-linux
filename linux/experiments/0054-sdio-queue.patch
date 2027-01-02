@@ -1,0 +1,128 @@
+Subject: [PATCH] SDIO: account for live skb bytes and peak depth by priority
+
+--- a/sdio/esp_sdio.c
++++ b/sdio/esp_sdio.c
+@@ -34,7 +34,54 @@
+ extern u32 raw_tp_mode;
+ #define MAX_WRITE_RETRIES       50
+-#define TX_MAX_PENDING_COUNT    200
++#define TX_MAX_PENDING_COUNT    200
+-#define TX_RESUME_THRESHOLD     (TX_MAX_PENDING_COUNT/5)
++#define TX_RESUME_THRESHOLD     40
++
++/* Trial only. Indices 0..2 are TX priorities, 3 is the aggregate RX queue.
++ * Update truesize in the same critical section as ownership transfer.
++ * Peak counters span reconnects. Do not sum independent peaks.
++ */
++#define LAB_RX MAX_PRIORITY_QUEUES
++static unsigned int lab_bytes[LAB_RX + 1], lab_peak[LAB_RX + 1];
++static unsigned int lab_depth[LAB_RX + 1], lab_peak_depth[LAB_RX + 1];
++module_param_array_named(queue_bytes, lab_bytes, uint, NULL, 0444);
++module_param_array_named(queue_peak_bytes, lab_peak, uint, NULL, 0444);
++module_param_array_named(queue_depth, lab_depth, uint, NULL, 0444);
++module_param_array_named(queue_peak_depth, lab_peak_depth, uint, NULL, 0444);
++
++static void lab_enqueue(struct sk_buff_head *q, struct sk_buff *skb, unsigned int id)
++{
++	unsigned long flags;
++
++	spin_lock_irqsave(&q->lock, flags);
++	__skb_queue_tail(q, skb);
++	lab_bytes[id] += skb->truesize;
++	lab_peak[id] = max(lab_peak[id], lab_bytes[id]);
++	lab_depth[id] = q->qlen;
++	lab_peak_depth[id] = max(lab_peak_depth[id], lab_depth[id]);
++	spin_unlock_irqrestore(&q->lock, flags);
++}
++
++static struct sk_buff *lab_dequeue(struct sk_buff_head *q, unsigned int id)
++{
++	struct sk_buff *skb;
++	unsigned long flags;
++
++	spin_lock_irqsave(&q->lock, flags);
++	skb = __skb_dequeue(q);
++	if (skb)
++		lab_bytes[id] -= skb->truesize;
++	lab_depth[id] = q->qlen;
++	spin_unlock_irqrestore(&q->lock, flags);
++	return skb;
++}
++
++static void lab_purge(struct sk_buff_head *q, unsigned int id)
++{
++	struct sk_buff *skb;
++
++	while ((skb = lab_dequeue(q, id)) != NULL)
++		kfree_skb(skb);
++}
+ 
+ #define CHECK_SDIO_RW_ERROR(ret) do {			\
+ 	if (ret)						\
+@@ -636,8 +683,8 @@
+ 
+ 	if (context) {
+ 		for (prio_q_idx = 0; prio_q_idx < MAX_PRIORITY_QUEUES; prio_q_idx++)
+-			skb_queue_purge(&(sdio_context.tx_q[prio_q_idx]));
+-		skb_queue_purge(&(sdio_context.rx_q));
++			lab_purge(&sdio_context.tx_q[prio_q_idx], prio_q_idx);
++		lab_purge(&sdio_context.rx_q, LAB_RX);
+ 		atomic_set(&tx_pending, 0);
+ 	}
+ 
+@@ -792,7 +839,7 @@
+ 	}
+ 
+ 	context = adapter->if_context;
+-	skb = skb_dequeue(&(context->rx_q));
++	skb = lab_dequeue(&context->rx_q, LAB_RX);
+ 	if (skb)
+ 		return skb;
+ 
+@@ -942,12 +989,12 @@
+ 			break;
+ 		skb_put(frame_skb, frame_len);
+ 		memcpy(frame_skb->data, skb->data + pos_in_aggr, frame_len);
+-		skb_queue_tail(&(context->rx_q), frame_skb);
++		lab_enqueue(&context->rx_q, frame_skb, LAB_RX);
+ 		pos_in_aggr += aligned_len;
+ 	}
+ 
+ 	dev_kfree_skb(skb);
+-	return skb_dequeue(&(context->rx_q));
++	return lab_dequeue(&context->rx_q, LAB_RX);
+ }
+ 
+ static int write_packet(struct esp_adapter *adapter, struct sk_buff *skb)
+@@ -996,7 +1043,7 @@
+ 		prio = PRIO_Q_LOW;
+ 
+ 	atomic_inc(&queue_items[prio]);
+-	skb_queue_tail(&(sdio_context.tx_q[prio]), skb);
++	lab_enqueue(&sdio_context.tx_q[prio], skb, prio);
+ 	wake_up(&esp_tx_wait);
+ 
+ 	return 0;
+@@ -1109,19 +1156,19 @@
+ 		}
+ 
+ 		if (atomic_read(&queue_items[PRIO_Q_HIGH]) > 0) {
+-			tx_skb = skb_dequeue(&(context->tx_q[PRIO_Q_HIGH]));
++			tx_skb = lab_dequeue(&context->tx_q[PRIO_Q_HIGH], PRIO_Q_HIGH);
+ 			if (!tx_skb) {
+ 				continue;
+ 			}
+ 			atomic_dec(&queue_items[PRIO_Q_HIGH]);
+ 		} else if (atomic_read(&queue_items[PRIO_Q_MID]) > 0) {
+-			tx_skb = skb_dequeue(&(context->tx_q[PRIO_Q_MID]));
++			tx_skb = lab_dequeue(&context->tx_q[PRIO_Q_MID], PRIO_Q_MID);
+ 			if (!tx_skb) {
+ 				continue;
+ 			}
+ 			atomic_dec(&queue_items[PRIO_Q_MID]);
+ 		} else if (atomic_read(&queue_items[PRIO_Q_LOW]) > 0) {
+-			tx_skb = skb_dequeue(&(context->tx_q[PRIO_Q_LOW]));
++			tx_skb = lab_dequeue(&context->tx_q[PRIO_Q_LOW], PRIO_Q_LOW);
+ 			if (!tx_skb) {
+ 				continue;
+ 			}
