@@ -1,8 +1,6 @@
 --- a/sdio/esp_sdio.c
 +++ b/sdio/esp_sdio.c
-@@ -781,8 +781,31 @@
- 	return ret;
- }
+@@ -783,2 +783,24 @@
  
 +static unsigned int rx_reused, rx_saved_bytes;
 +module_param(rx_reused, uint, 0444);
@@ -27,14 +25,11 @@
 +}
 +
  static struct sk_buff *read_packet(struct esp_adapter *adapter)
- {
+@@ -795,2 +817,3 @@
+ 	u16 frame_len, aligned_len, pos_in_aggr;
 +	u16 reuse = 0;
- 	unsigned int retry = 0;
- 	u32 len_from_slave, data_left, len_to_read, size, num_blocks;
- 	u32 cmd53_len, first_cmd53_len;
-@@ -941,6 +964,12 @@
- 
- 	/* The ESP SDIO stream may contain several 4-byte aligned frames. */
+ 	u16 len, offset;
+@@ -943,2 +966,8 @@
  	pos_in_aggr = 0;
 +	if (!skb_is_nonlinear(skb) && !skb_shared(skb) && !skb_cloned(skb) &&
 +	    IS_ALIGNED((unsigned long)skb->data, 4) &&
@@ -43,11 +38,7 @@
 +		pos_in_aggr = aligned_len;
 +	}
  	while (pos_in_aggr + sizeof(*header) <= len_from_slave) {
- 		struct sk_buff *frame_skb;
- 
-@@ -971,6 +1000,12 @@
- 		pos_in_aggr += aligned_len;
- 	}
+@@ -973,2 +1002,8 @@
  
 +	if (reuse) {
 +		skb_trim(skb, reuse);
@@ -56,5 +47,3 @@
 +		return skb;
 +	}
  	dev_kfree_skb(skb);
- 	return skb_dequeue(&(context->rx_q));
- }
