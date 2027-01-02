@@ -1,0 +1,58 @@
+--- a/mm/nommu_userspace_pool.c
++++ b/mm/nommu_userspace_pool.c
+@@ -308,6 +308,12 @@
+ 	 * no ioremap is needed and the memory is cached, matching how
+ 	 * userspace expects to see its text/data.
+ 	 */
++	/* gen_pool_add_virt inserts at the head. Register the larger
++	 * region first so small execs use the low 4 MiB chunk first. */
++	if (pool_count == 2 && pool_size[0] < pool_size[1]) {
++		swap(pool_size[0], pool_size[1]);
++		swap(pool_phys[0], pool_phys[1]);
++	}
+ 	for (i = 0; i < pool_count; i++) {
+ 		va = phys_to_virt(pool_phys[i]);
+ 
+@@ -377,7 +383,9 @@
+ 	unsigned long total = 0, avail = 0, best = 0;
+ 	unsigned long order = PAGE_SHIFT;
+ 	ssize_t len;
+-	int i;
++	int i, index = 0;
++	unsigned long free_bytes[NOMMU_POOL_MAX_REGIONS] = {};
++	unsigned long largest[NOMMU_POOL_MAX_REGIONS] = {};
+ 
+ 	if (user_pool) {
+ 		order = user_pool->min_alloc_order;
+@@ -387,7 +395,8 @@
+ 			unsigned long nbits, s, e;
+ 
+ 			total += chunk->end_addr - chunk->start_addr + 1;
+-			avail += atomic_long_read(&chunk->avail);
++			free_bytes[index] = atomic_long_read(&chunk->avail);
++			avail += free_bytes[index];
+ 			nbits = (chunk->end_addr - chunk->start_addr + 1)
+ 				>> order;
+ 			s = 0;
+@@ -398,8 +407,10 @@
+ 				e = find_next_bit(chunk->bits, nbits, s);
+ 				if (e - s > best)
+ 					best = e - s;
++				largest[index] = max(largest[index], e - s);
+ 				s = e;
+ 			}
++			index++;
+ 		}
+ 		rcu_read_unlock();
+ 	}
+@@ -424,6 +435,10 @@
+ 	for (i = 0; i < pool_count; i++)
+ 		len += sysfs_emit_at(buf, len, "region%d %pa %zu\n",
+ 				     i, &pool_phys[i], pool_size[i]);
++	for (i = 0; i < index; i++)
++		len += sysfs_emit_at(buf, len, "scan%d_region %d\nscan%d_used %lu\nscan%d_largest %lu\n",
++				     i, index - 1 - i, i, pool_size[index - 1 - i] - free_bytes[i],
++				     i, largest[i] << order);
+ 	return len;
+ }
+ static struct kobj_attribute nommu_pool_attr = __ATTR_RO(nommu_pool);

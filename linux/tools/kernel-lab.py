@@ -9,6 +9,7 @@ import subprocess
 
 # A group may have only one active setting.
 GROUPS = [
+    {'smallfirst': dict(NOMMU_USERSPACE_POOL='y')},
     {'rxpair': dict(MMC='y')},
     {'rxguard': dict(MMC='y')},
     {'dce': dict(LD_DEAD_CODE_DATA_ELIMINATION='y')},

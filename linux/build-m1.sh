@@ -1519,6 +1519,9 @@ case ",${P4_KERNEL_LAB:-}," in
 			cp "$script_dir/experiments/0151-reserve-bits.patch" "$patch_stage/"
 		fi ;;
 esac
+if [[ ",${P4_KERNEL_LAB:-}," == *,smallfirst,* ]]; then
+	cp "$script_dir/experiments/0154-pool-order.patch" "$patch_stage/"
+fi
 if [[ -n "${P4_KERNEL_LAB:-}" ]]; then
 	$lab_profile && $c68_profile || { echo 'P4_KERNEL_LAB requires C68 m3-lab' >&2; exit 1; }
 	python3 "$script_dir/tools/kernel-lab.py" "$kernel_config_fragment" "$P4_KERNEL_LAB"
