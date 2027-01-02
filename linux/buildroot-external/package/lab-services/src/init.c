@@ -16,6 +16,10 @@
 #include <termios.h>
 #include <time.h>
 
+#ifndef M5SH_DEFAULT
+#define M5SH_DEFAULT 0
+#endif
+
 enum action { SYSINIT, WAIT, ONCE, RESPAWN, ASKFIRST, RESTART, CAD, SHUTDOWN };
 struct job {
 	char tty[32], command[192];
@@ -39,6 +43,17 @@ _Static_assert(sizeof(struct table) * 2 <= 11000, "reserve stack for parsing and
 static int local_login(const struct job *j)
 {
 	return j->action == ASKFIRST && *j->tty && !strcmp(j->command, "-/bin/sh");
+}
+
+/* Only an explicit local login may opt in. A hush override wins even if
+ * both markers exist. On an unreadable override, fail back to /bin/sh. */
+static int use_m5sh(const struct job *j)
+{
+	if (!local_login(j)) return 0;
+	if (!syscall(SYS_faccessat, AT_FDCWD, "/run/m5sh-hush", F_OK) || errno != ENOENT)
+		return 0;
+	return (M5SH_DEFAULT || !syscall(SYS_faccessat, AT_FDCWD, "/run/m5sh", F_OK)) &&
+	       !syscall(SYS_faccessat, AT_FDCWD, "/usr/bin/m5sh", X_OK);
 }
 
 static void disarm(struct console *c)
@@ -309,8 +324,7 @@ static void execute(const struct job *j)
 		if (*command == '-') ioctl(0, TIOCSCTTY, 0);
 		sane_terminal();
 	}
-	if (local_login(j) && !syscall(SYS_faccessat, AT_FDCWD, "/run/m5sh", F_OK) &&
-	    !syscall(SYS_faccessat, AT_FDCWD, "/usr/bin/m5sh", X_OK)) {
+	if (use_m5sh(j)) {
 		char *login[] = {"sh", "-c", "PS1='# '; export PS1; . /etc/profile; exec /usr/bin/m5sh", NULL};
 		execve("/bin/sh", login, env);
 	}
