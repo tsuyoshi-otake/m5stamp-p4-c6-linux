@@ -95,6 +95,10 @@ Wi-Fi の接続条件が異なる測定や `init=/bin/sh` の測定を混ぜな�
 Enter だけでもシェルが起動する。起動済みのシェルは `exit` で閉じるまで残る。
 [未操作時の測定と再接続テスト](linux/tests/console-2027-01-02.md)を参照。
 
+対話シェルを変更したら `sh linux/tests/test-m5sh.sh` と[ゲスト比較](linux/tools/profile-shell/README.md)を実行する。
+既定は hush。`--mode console` だけでは m5sh が選択されないため、切替用の一時イメージも使う。
+[実測値](linux/tests/m5sh-2027-01-02.md)の待機時・操作時・終了時を区別し、Zbs を旧 P4 向けに有効化しない。
+
 常駐デーモンを比較するときは、[専用 C 版と DHCP の計測手順](linux/tests/services-2027-01-02.md) に従う。
 M3-lab の `init`、`inetd`、`syslogd`、`udhcpc`、`udhcpd` は `lab-services` の個別 bFLT。
 `/usr/lib/board/lease-apply` と5つのリンク先を確認し、変更前後を同じ条件で各3回起動する。

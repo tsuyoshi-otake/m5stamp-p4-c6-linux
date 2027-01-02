@@ -1,0 +1,144 @@
+1e9458b4f0d4fb8c53f1d7c6df213877f853cd6d4ba31caccddee77c1ebf069f
+MB_START
+MB hush pool before used=225280 largest=4788224 probe=36864 shell=0 cpu_ns=0 switches=0 children_ticks=0 alloc_fail=0
+MB hush pool wait used=245760 largest=4788224 probe=36864 shell=20480 cpu_ns=225313 switches=1 children_ticks=0 alloc_fail=0
+MB hush pool prompt used=733184 largest=4788224 probe=36864 shell=507904 cpu_ns=5635063 switches=3 children_ticks=0 alloc_fail=0
+MB hush pool idle used=733184 largest=4788224 probe=36864 shell=507904 cpu_ns=5635063 switches=3 children_ticks=0 alloc_fail=0
+MB hush pool external used=905216 largest=4788224 probe=36864 shell=507904 cpu_ns=6138250 switches=5 children_ticks=0 alloc_fail=0
+MB hush cmd echo cpu_ns=6769063 children_ticks=0 us=397,627,399,627,404,629,394,639,407,631,401,622,403,624,414,648,407,624,404,624
+MB hush cmd pwd cpu_ns=4406123 children_ticks=0 us=280,435,279,432,281,436,278,436,278,432,324,421,278,435,278,431,282,432,280,434
+MB hush cmd ls cpu_ns=9516686 children_ticks=6 us=3859,3834,3869,3857,3840,3883,3875,3872,3881,3851,3884,3906,3828,3936,3853,3906,3877,3897,3888,3919
+MB hush cmd cat cpu_ns=14965122 children_ticks=1 us=1530,1620,1858,1520,1652,1614,1499,1548,1515,1567,1531,1504,1648,1629,1648,1687,1800,1736,1501,1601
+MB hush cmd uname cpu_ns=12645620 children_ticks=4 us=2389,2448,2380,2465,2388,2707,2453,2394,2440,2444,2416,2408,2484,2369,2727,2419,2409,2553,2418,2433
+MB hush cmd xls cpu_ns=12135308 children_ticks=6 us=4025,3989,4003,3980,4000,3975,4040,3988,4057,3992,3976,4011,4001,4046,3991,4006,4015,4013,3952,3994
+MB hush cmd xcat cpu_ns=18232689 children_ticks=2 us=1624,1690,1718,1676,1663,1652,1816,1639,2069,1668,1786,1667,1731,1671,1781,1622,1723,1683,1688,1718
+MB hush cmd long cpu_ns=47814687 children_ticks=0 us=2254,2538,2485,2504,2536,2494,2524,2535,2469,2524,2514,2495,2471,2490,2406,2485,2453,2521,2523,2529
+MB hush end user_us=127926 sys_us=218368 status=0
+MB hush pool after used=225280 largest=4788224 probe=36864 shell=0 cpu_ns=0 switches=0 children_ticks=0 alloc_fail=0
+MB m5sh pool before used=225280 largest=4788224 probe=36864 shell=0 cpu_ns=0 switches=0 children_ticks=0 alloc_fail=0
+MB m5sh pool wait used=245760 largest=4788224 probe=36864 shell=20480 cpu_ns=233375 switches=1 children_ticks=0 alloc_fail=0
+MB m5sh pool prompt used=262144 largest=4788224 probe=36864 shell=36864 cpu_ns=6901438 switches=4 children_ticks=0 alloc_fail=0
+MB m5sh pool idle used=262144 largest=4788224 probe=36864 shell=36864 cpu_ns=6901438 switches=4 children_ticks=0 alloc_fail=0
+MB m5sh pool external used=434176 largest=4788224 probe=36864 shell=36864 cpu_ns=7229126 switches=6 children_ticks=0 alloc_fail=0
+MB m5sh cmd echo cpu_ns=4629190 children_ticks=0 us=300,521,253,476,264,525,256,469,307,443,254,433,317,300,388,386,386,392,390,390
+MB m5sh cmd pwd cpu_ns=3163319 children_ticks=0 us=213,312,218,296,218,310,217,295,201,309,218,312,218,310,231,352,190,350,190,296
+MB m5sh cmd ls cpu_ns=9221503 children_ticks=0 us=545,533,543,540,604,542,558,549,539,547,536,585,539,562,635,549,539,541,536,542
+MB m5sh cmd cat cpu_ns=9349990 children_ticks=0 us=494,966,494,958,492,983,487,945,462,938,449,963,486,1002,457,952,538,1003,499,945
+MB m5sh cmd uname cpu_ns=8589003 children_ticks=3 us=2171,2173,2411,2233,2207,2232,2151,2271,2240,2228,2230,2217,2243,2211,2227,2213,2195,2261,2211,2243
+MB m5sh cmd xls cpu_ns=7823568 children_ticks=6 us=3780,3773,3787,3840,3769,3797,3810,3754,3833,3744,3758,3731,3777,3751,3746,3794,3856,3815,3779,3768
+MB m5sh cmd xcat cpu_ns=11399813 children_ticks=2 us=1330,1679,1363,1342,1432,1460,1610,1350,1559,1480,1386,1550,1396,1481,1604,1545,1424,1446,1555,1366
+MB m5sh cmd long cpu_ns=27985872 children_ticks=0 us=1664,1590,1619,1420,1175,1526,1397,1515,1356,2737,1570,1450,1351,1593,1362,2786,1534,2503,2139,2363
+MB m5sh end user_us=63677 sys_us=150367 status=0
+MB m5sh pool after used=225280 largest=4788224 probe=36864 shell=0 cpu_ns=0 switches=0 children_ticks=0 alloc_fail=0
+MB m5sh-c pool before used=225280 largest=4788224 probe=36864 shell=0 cpu_ns=0 switches=0 children_ticks=0 alloc_fail=0
+MB m5sh-c pool wait used=245760 largest=4788224 probe=36864 shell=20480 cpu_ns=233500 switches=1 children_ticks=0 alloc_fail=0
+MB m5sh-c pool prompt used=262144 largest=4788224 probe=36864 shell=36864 cpu_ns=5774312 switches=3 children_ticks=0 alloc_fail=0
+MB m5sh-c pool idle used=262144 largest=4788224 probe=36864 shell=36864 cpu_ns=5774312 switches=3 children_ticks=0 alloc_fail=0
+MB m5sh-c pool external used=434176 largest=4788224 probe=36864 shell=36864 cpu_ns=6134311 switches=5 children_ticks=0 alloc_fail=0
+MB m5sh-c cmd echo cpu_ns=4385192 children_ticks=0 us=332,385,283,452,334,390,247,394,284,479,298,375,298,478,284,404,317,384,303,479
+MB m5sh-c cmd pwd cpu_ns=2984441 children_ticks=0 us=218,319,199,303,223,314,213,319,201,297,208,337,211,318,246,294,209,300,211,290
+MB m5sh-c cmd ls cpu_ns=9525380 children_ticks=0 us=578,747,571,823,597,787,617,748,546,763,583,777,615,538,582,678,752,593,749,547
+MB m5sh-c cmd cat cpu_ns=8748563 children_ticks=0 us=452,909,456,904,484,925,451,891,452,902,456,865,441,899,452,887,456,986,452,882
+MB m5sh-c cmd uname cpu_ns=8554934 children_ticks=3 us=2118,2175,2200,2217,2167,2196,2182,2189,2164,2238,2195,2176,2186,2212,2237,2166,2186,2210,2254,2255
+MB m5sh-c cmd xls cpu_ns=7698371 children_ticks=7 us=3746,3757,3755,3748,3776,3779,3774,3786,3809,3806,3776,3770,3783,3759,3778,3776,3761,3783,3778,3802
+MB m5sh-c cmd xcat cpu_ns=11065627 children_ticks=1 us=1268,1736,1353,1568,1410,1665,1360,1334,1532,1237,1522,1337,1593,1340,1452,1444,1538,1434,1714,1367
+MB m5sh-c cmd long cpu_ns=25691001 children_ticks=0 us=1513,1421,1332,1567,1671,1206,1426,2088,1513,1331,2546,1390,2157,1754,1914,2017,1758,2019,1862,2089
+MB m5sh-c end user_us=61471 sys_us=148569 status=0
+MB m5sh-c pool after used=225280 largest=4788224 probe=36864 shell=0 cpu_ns=0 switches=0 children_ticks=0 alloc_fail=0
+MB_DONE
+1e9458b4f0d4fb8c53f1d7c6df213877f853cd6d4ba31caccddee77c1ebf069f
+MB_START
+MB hush pool before used=225280 largest=4788224 probe=36864 shell=0 cpu_ns=0 switches=0 children_ticks=0 alloc_fail=0
+MB hush pool wait used=245760 largest=4788224 probe=36864 shell=20480 cpu_ns=225313 switches=1 children_ticks=0 alloc_fail=0
+MB hush pool prompt used=733184 largest=4788224 probe=36864 shell=507904 cpu_ns=5635063 switches=3 children_ticks=0 alloc_fail=0
+MB hush pool idle used=733184 largest=4788224 probe=36864 shell=507904 cpu_ns=5635063 switches=3 children_ticks=0 alloc_fail=0
+MB hush pool external used=905216 largest=4788224 probe=36864 shell=507904 cpu_ns=6138250 switches=5 children_ticks=0 alloc_fail=0
+MB hush cmd echo cpu_ns=6769063 children_ticks=0 us=397,627,399,627,404,629,394,639,407,631,401,622,403,624,414,648,407,624,404,624
+MB hush cmd pwd cpu_ns=4406123 children_ticks=0 us=280,435,279,432,281,436,278,436,278,432,324,421,278,435,278,431,282,432,280,434
+MB hush cmd ls cpu_ns=9516686 children_ticks=6 us=3859,3834,3869,3857,3840,3883,3875,3872,3881,3851,3884,3906,3828,3936,3853,3906,3877,3897,3888,3919
+MB hush cmd cat cpu_ns=14965122 children_ticks=1 us=1530,1620,1858,1520,1652,1614,1499,1548,1515,1567,1531,1504,1648,1629,1648,1687,1800,1736,1501,1601
+MB hush cmd uname cpu_ns=12645620 children_ticks=4 us=2389,2448,2380,2465,2388,2707,2453,2394,2440,2444,2416,2408,2484,2369,2727,2419,2409,2553,2418,2433
+MB hush cmd xls cpu_ns=12135308 children_ticks=6 us=4025,3989,4003,3980,4000,3975,4040,3988,4057,3992,3976,4011,4001,4046,3991,4006,4015,4013,3952,3994
+MB hush cmd xcat cpu_ns=18232689 children_ticks=2 us=1624,1690,1718,1676,1663,1652,1816,1639,2069,1668,1786,1667,1731,1671,1781,1622,1723,1683,1688,1718
+MB hush cmd long cpu_ns=47814687 children_ticks=0 us=2254,2538,2485,2504,2536,2494,2524,2535,2469,2524,2514,2495,2471,2490,2406,2485,2453,2521,2523,2529
+MB hush end user_us=127926 sys_us=218368 status=0
+MB hush pool after used=225280 largest=4788224 probe=36864 shell=0 cpu_ns=0 switches=0 children_ticks=0 alloc_fail=0
+MB m5sh pool before used=225280 largest=4788224 probe=36864 shell=0 cpu_ns=0 switches=0 children_ticks=0 alloc_fail=0
+MB m5sh pool wait used=245760 largest=4788224 probe=36864 shell=20480 cpu_ns=233375 switches=1 children_ticks=0 alloc_fail=0
+MB m5sh pool prompt used=262144 largest=4788224 probe=36864 shell=36864 cpu_ns=6901438 switches=4 children_ticks=0 alloc_fail=0
+MB m5sh pool idle used=262144 largest=4788224 probe=36864 shell=36864 cpu_ns=6901438 switches=4 children_ticks=0 alloc_fail=0
+MB m5sh pool external used=434176 largest=4788224 probe=36864 shell=36864 cpu_ns=7229126 switches=6 children_ticks=0 alloc_fail=0
+MB m5sh cmd echo cpu_ns=4629190 children_ticks=0 us=300,521,253,476,264,525,256,469,307,443,254,433,317,300,388,386,386,392,390,390
+MB m5sh cmd pwd cpu_ns=3163319 children_ticks=0 us=213,312,218,296,218,310,217,295,201,309,218,312,218,310,231,352,190,350,190,296
+MB m5sh cmd ls cpu_ns=9221503 children_ticks=0 us=545,533,543,540,604,542,558,549,539,547,536,585,539,562,635,549,539,541,536,542
+MB m5sh cmd cat cpu_ns=9349990 children_ticks=0 us=494,966,494,958,492,983,487,945,462,938,449,963,486,1002,457,952,538,1003,499,945
+MB m5sh cmd uname cpu_ns=8589003 children_ticks=3 us=2171,2173,2411,2233,2207,2232,2151,2271,2240,2228,2230,2217,2243,2211,2227,2213,2195,2261,2211,2243
+MB m5sh cmd xls cpu_ns=7823568 children_ticks=6 us=3780,3773,3787,3840,3769,3797,3810,3754,3833,3744,3758,3731,3777,3751,3746,3794,3856,3815,3779,3768
+MB m5sh cmd xcat cpu_ns=11399813 children_ticks=2 us=1330,1679,1363,1342,1432,1460,1610,1350,1559,1480,1386,1550,1396,1481,1604,1545,1424,1446,1555,1366
+MB m5sh cmd long cpu_ns=27985872 children_ticks=0 us=1664,1590,1619,1420,1175,1526,1397,1515,1356,2737,1570,1450,1351,1593,1362,2786,1534,2503,2139,2363
+MB m5sh end user_us=63677 sys_us=150367 status=0
+MB m5sh pool after used=225280 largest=4788224 probe=36864 shell=0 cpu_ns=0 switches=0 children_ticks=0 alloc_fail=0
+MB m5sh-c pool before used=225280 largest=4788224 probe=36864 shell=0 cpu_ns=0 switches=0 children_ticks=0 alloc_fail=0
+MB m5sh-c pool wait used=245760 largest=4788224 probe=36864 shell=20480 cpu_ns=233500 switches=1 children_ticks=0 alloc_fail=0
+MB m5sh-c pool prompt used=262144 largest=4788224 probe=36864 shell=36864 cpu_ns=5774312 switches=3 children_ticks=0 alloc_fail=0
+MB m5sh-c pool idle used=262144 largest=4788224 probe=36864 shell=36864 cpu_ns=5774312 switches=3 children_ticks=0 alloc_fail=0
+MB m5sh-c pool external used=434176 largest=4788224 probe=36864 shell=36864 cpu_ns=6134311 switches=5 children_ticks=0 alloc_fail=0
+MB m5sh-c cmd echo cpu_ns=4385192 children_ticks=0 us=332,385,283,452,334,390,247,394,284,479,298,375,298,478,284,404,317,384,303,479
+MB m5sh-c cmd pwd cpu_ns=2984441 children_ticks=0 us=218,319,199,303,223,314,213,319,201,297,208,337,211,318,246,294,209,300,211,290
+MB m5sh-c cmd ls cpu_ns=9525380 children_ticks=0 us=578,747,571,823,597,787,617,748,546,763,583,777,615,538,582,678,752,593,749,547
+MB m5sh-c cmd cat cpu_ns=8748563 children_ticks=0 us=452,909,456,904,484,925,451,891,452,902,456,865,441,899,452,887,456,986,452,882
+MB m5sh-c cmd uname cpu_ns=8554934 children_ticks=3 us=2118,2175,2200,2217,2167,2196,2182,2189,2164,2238,2195,2176,2186,2212,2237,2166,2186,2210,2254,2255
+MB m5sh-c cmd xls cpu_ns=7698371 children_ticks=7 us=3746,3757,3755,3748,3776,3779,3774,3786,3809,3806,3776,3770,3783,3759,3778,3776,3761,3783,3778,3802
+MB m5sh-c cmd xcat cpu_ns=11065627 children_ticks=1 us=1268,1736,1353,1568,1410,1665,1360,1334,1532,1237,1522,1337,1593,1340,1452,1444,1538,1434,1714,1367
+MB m5sh-c cmd long cpu_ns=25691001 children_ticks=0 us=1513,1421,1332,1567,1671,1206,1426,2088,1513,1331,2546,1390,2157,1754,1914,2017,1758,2019,1862,2089
+MB m5sh-c end user_us=61471 sys_us=148569 status=0
+MB m5sh-c pool after used=225280 largest=4788224 probe=36864 shell=0 cpu_ns=0 switches=0 children_ticks=0 alloc_fail=0
+MB_DONE
+1e9458b4f0d4fb8c53f1d7c6df213877f853cd6d4ba31caccddee77c1ebf069f
+MB_START
+MB hush pool before used=225280 largest=4788224 probe=36864 shell=0 cpu_ns=0 switches=0 children_ticks=0 alloc_fail=0
+MB hush pool wait used=245760 largest=4788224 probe=36864 shell=20480 cpu_ns=225313 switches=1 children_ticks=0 alloc_fail=0
+MB hush pool prompt used=733184 largest=4788224 probe=36864 shell=507904 cpu_ns=5635063 switches=3 children_ticks=0 alloc_fail=0
+MB hush pool idle used=733184 largest=4788224 probe=36864 shell=507904 cpu_ns=5635063 switches=3 children_ticks=0 alloc_fail=0
+MB hush pool external used=905216 largest=4788224 probe=36864 shell=507904 cpu_ns=6138250 switches=5 children_ticks=0 alloc_fail=0
+MB hush cmd echo cpu_ns=6769063 children_ticks=0 us=397,627,399,627,404,629,394,639,407,631,401,622,403,624,414,648,407,624,404,624
+MB hush cmd pwd cpu_ns=4406123 children_ticks=0 us=280,435,279,432,281,436,278,436,278,432,324,421,278,435,278,431,282,432,280,434
+MB hush cmd ls cpu_ns=9516686 children_ticks=6 us=3859,3834,3869,3857,3840,3883,3875,3872,3881,3851,3884,3906,3828,3936,3853,3906,3877,3897,3888,3919
+MB hush cmd cat cpu_ns=14965122 children_ticks=1 us=1530,1620,1858,1520,1652,1614,1499,1548,1515,1567,1531,1504,1648,1629,1648,1687,1800,1736,1501,1601
+MB hush cmd uname cpu_ns=12645620 children_ticks=4 us=2389,2448,2380,2465,2388,2707,2453,2394,2440,2444,2416,2408,2484,2369,2727,2419,2409,2553,2418,2433
+MB hush cmd xls cpu_ns=12135308 children_ticks=6 us=4025,3989,4003,3980,4000,3975,4040,3988,4057,3992,3976,4011,4001,4046,3991,4006,4015,4013,3952,3994
+MB hush cmd xcat cpu_ns=18232689 children_ticks=2 us=1624,1690,1718,1676,1663,1652,1816,1639,2069,1668,1786,1667,1731,1671,1781,1622,1723,1683,1688,1718
+MB hush cmd long cpu_ns=47814687 children_ticks=0 us=2254,2538,2485,2504,2536,2494,2524,2535,2469,2524,2514,2495,2471,2490,2406,2485,2453,2521,2523,2529
+MB hush end user_us=127926 sys_us=218368 status=0
+MB hush pool after used=225280 largest=4788224 probe=36864 shell=0 cpu_ns=0 switches=0 children_ticks=0 alloc_fail=0
+MB m5sh pool before used=225280 largest=4788224 probe=36864 shell=0 cpu_ns=0 switches=0 children_ticks=0 alloc_fail=0
+MB m5sh pool wait used=245760 largest=4788224 probe=36864 shell=20480 cpu_ns=233375 switches=1 children_ticks=0 alloc_fail=0
+MB m5sh pool prompt used=262144 largest=4788224 probe=36864 shell=36864 cpu_ns=6901438 switches=4 children_ticks=0 alloc_fail=0
+MB m5sh pool idle used=262144 largest=4788224 probe=36864 shell=36864 cpu_ns=6901438 switches=4 children_ticks=0 alloc_fail=0
+MB m5sh pool external used=434176 largest=4788224 probe=36864 shell=36864 cpu_ns=7229126 switches=6 children_ticks=0 alloc_fail=0
+MB m5sh cmd echo cpu_ns=4629190 children_ticks=0 us=300,521,253,476,264,525,256,469,307,443,254,433,317,300,388,386,386,392,390,390
+MB m5sh cmd pwd cpu_ns=3163319 children_ticks=0 us=213,312,218,296,218,310,217,295,201,309,218,312,218,310,231,352,190,350,190,296
+MB m5sh cmd ls cpu_ns=9221503 children_ticks=0 us=545,533,543,540,604,542,558,549,539,547,536,585,539,562,635,549,539,541,536,542
+MB m5sh cmd cat cpu_ns=9349990 children_ticks=0 us=494,966,494,958,492,983,487,945,462,938,449,963,486,1002,457,952,538,1003,499,945
+MB m5sh cmd uname cpu_ns=8589003 children_ticks=3 us=2171,2173,2411,2233,2207,2232,2151,2271,2240,2228,2230,2217,2243,2211,2227,2213,2195,2261,2211,2243
+MB m5sh cmd xls cpu_ns=7823568 children_ticks=6 us=3780,3773,3787,3840,3769,3797,3810,3754,3833,3744,3758,3731,3777,3751,3746,3794,3856,3815,3779,3768
+MB m5sh cmd xcat cpu_ns=11399813 children_ticks=2 us=1330,1679,1363,1342,1432,1460,1610,1350,1559,1480,1386,1550,1396,1481,1604,1545,1424,1446,1555,1366
+MB m5sh cmd long cpu_ns=27985872 children_ticks=0 us=1664,1590,1619,1420,1175,1526,1397,1515,1356,2737,1570,1450,1351,1593,1362,2786,1534,2503,2139,2363
+MB m5sh end user_us=63677 sys_us=150367 status=0
+MB m5sh pool after used=225280 largest=4788224 probe=36864 shell=0 cpu_ns=0 switches=0 children_ticks=0 alloc_fail=0
+MB m5sh-c pool before used=225280 largest=4788224 probe=36864 shell=0 cpu_ns=0 switches=0 children_ticks=0 alloc_fail=0
+MB m5sh-c pool wait used=245760 largest=4788224 probe=36864 shell=20480 cpu_ns=233500 switches=1 children_ticks=0 alloc_fail=0
+MB m5sh-c pool prompt used=262144 largest=4788224 probe=36864 shell=36864 cpu_ns=5774312 switches=3 children_ticks=0 alloc_fail=0
+MB m5sh-c pool idle used=262144 largest=4788224 probe=36864 shell=36864 cpu_ns=5774312 switches=3 children_ticks=0 alloc_fail=0
+MB m5sh-c pool external used=434176 largest=4788224 probe=36864 shell=36864 cpu_ns=6134311 switches=5 children_ticks=0 alloc_fail=0
+MB m5sh-c cmd echo cpu_ns=4385192 children_ticks=0 us=332,385,283,452,334,390,247,394,284,479,298,375,298,478,284,404,317,384,303,479
+MB m5sh-c cmd pwd cpu_ns=2984441 children_ticks=0 us=218,319,199,303,223,314,213,319,201,297,208,337,211,318,246,294,209,300,211,290
+MB m5sh-c cmd ls cpu_ns=9525380 children_ticks=0 us=578,747,571,823,597,787,617,748,546,763,583,777,615,538,582,678,752,593,749,547
+MB m5sh-c cmd cat cpu_ns=8748563 children_ticks=0 us=452,909,456,904,484,925,451,891,452,902,456,865,441,899,452,887,456,986,452,882
+MB m5sh-c cmd uname cpu_ns=8554934 children_ticks=3 us=2118,2175,2200,2217,2167,2196,2182,2189,2164,2238,2195,2176,2186,2212,2237,2166,2186,2210,2254,2255
+MB m5sh-c cmd xls cpu_ns=7698371 children_ticks=7 us=3746,3757,3755,3748,3776,3779,3774,3786,3809,3806,3776,3770,3783,3759,3778,3776,3761,3783,3778,3802
+MB m5sh-c cmd xcat cpu_ns=11065627 children_ticks=1 us=1268,1736,1353,1568,1410,1665,1360,1334,1532,1237,1522,1337,1593,1340,1452,1444,1538,1434,1714,1367
+MB m5sh-c cmd long cpu_ns=25691001 children_ticks=0 us=1513,1421,1332,1567,1671,1206,1426,2088,1513,1331,2546,1390,2157,1754,1914,2017,1758,2019,1862,2089
+MB m5sh-c end user_us=61471 sys_us=148569 status=0
+MB m5sh-c pool after used=225280 largest=4788224 probe=36864 shell=0 cpu_ns=0 switches=0 children_ticks=0 alloc_fail=0
+MB_DONE

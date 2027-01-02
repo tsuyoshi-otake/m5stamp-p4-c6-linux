@@ -136,7 +136,8 @@ static int builtin(int op, struct command *c, int out, int last, int *leave)
 		if (old < 0) return 1;
 		int rc = chdir(to) != 0;
 		if (!rc && (!getcwd(b, sizeof(b)) || set_value("PWD", b))) {
-			(void)fchdir(old);
+			int restored = fchdir(old);
+			(void)restored; /* Best effort. cd already failed. */
 			rc = 1;
 		}
 		close(old);

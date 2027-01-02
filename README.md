@@ -536,6 +536,15 @@ and return to standby. Open sessions stay open without an idle timeout.
 [Emulator measurements](linux/tests/console-2027-01-02.md) show 476 KiB
 saved when all local consoles are waiting for input.
 
+**Optional local C shell.** In M3-lab builds with `/usr/bin/m5sh`, run
+`touch /run/m5sh` and then `exit` on a separate line. The next local
+login uses m5sh. To restore BusyBox hush, run `rm -f /run/m5sh` and
+then `exit`, or reboot. Scripts and SSH keep using `/bin/sh`.
+[Emulator measurements and syntax limits](linux/tests/m5sh-2027-01-02.md)
+show **496 → 36 KiB** per active terminal and **38.2% less CPU time**
+for the test session. Idle CPU time was unchanged. The login profile
+still runs once under hush.
+
 **Daemon supervision.** The [RV32 supervisor](linux/tests/respawn-2027-01-02.md)
 uses 20 KiB of the NOMMU pool per instance, down from 108 KiB in matched
 emulator builds. The SSH listener still restarts after two seconds. A stop
