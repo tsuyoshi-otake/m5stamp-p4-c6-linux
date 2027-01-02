@@ -93,7 +93,7 @@ def run(args, wd):
                 line = line.decode('ascii', 'replace').strip()
                 if p4.PANIC.search(line):
                     panic = True
-                match = re.fullmatch(r'K (before|after) ([a-zA-Z_]+) +([0-9., ]+)', line)
+                match = re.fullmatch(r'K (before|after) ([a-zA-Z_][a-zA-Z_0-9]*) +([0-9., ]+)', line)
                 if match:
                     phase, name, values = match.groups()
                     rows[phase][name] = [float(x) if '.' in x else int(x)

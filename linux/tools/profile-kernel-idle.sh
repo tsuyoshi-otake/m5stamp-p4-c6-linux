@@ -51,7 +51,7 @@ K $1 ${key%:} $val" ;;
 	done < /proc/meminfo
 	while read -r key val _; do
 		case "$key" in
-			used|largest_free|user_denied|system_alloc_fail|fallback)
+			scan[01]_region|scan[01]_used|scan[01]_largest|used|largest_free|user_denied|system_alloc_fail|fallback)
 				sample="$sample
 K $1 $key $val" ;;
 		esac
@@ -72,7 +72,24 @@ K $1 zbb $zbb
 K $1 zba $zba
 K $1 wlan $wlan
 K $1 fifo $method"
-	for key in tx_waits tx_us retry_waits retry_us queue_bytes queue_depth queue_peak_bytes queue_peak_depth; do
+	if [ -r /proc/p4_service ]; then
+		while read -r hart vector data; do
+			sample="$sample
+K $1 service_${hart}_${vector} $data"
+		done < /proc/p4_service
+	fi
+	loops=0
+	for path in /sys/block/loop[0-9]*; do
+		[ -d "$path" ] || continue
+		loops=$((loops+1))
+		if read -r requests < "$path/queue/nr_requests"; then
+			sample="$sample
+K $1 ${path##*/}_requests $requests"
+		fi
+	done
+	sample="$sample
+K $1 loops $loops"
+	for key in rx_rereads rx_deferrals rx_exhausted rx_reused rx_saved_bytes tx_waits tx_us retry_waits retry_us queue_bytes queue_depth queue_peak_bytes queue_peak_depth; do
 		param=/sys/module/esp32_sdio/parameters/$key
 		if [ -r "$param" ] && read -r val < "$param"; then
 			sample="$sample

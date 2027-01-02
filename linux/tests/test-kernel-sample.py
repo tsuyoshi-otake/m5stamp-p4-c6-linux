@@ -45,14 +45,19 @@ with tempfile.TemporaryDirectory() as d:
         'IPI0: 11 4 Rescheduling\nIPI1: 2 3 Call\n24: 9 1 usb\n')
     (root / 'stat').write_text('cpu 1 1 1 5 0 0 0 0\nctxt 202\nsoftirq 15 1 14\n')
     (root / 'meminfo').write_text('MemTotal: 32 kB\n')
-    (root / 'nommu_pool').write_text('used 5\n')
+    (root / 'nommu_pool').write_text('used 5\nscan1_largest 64\n')
+    (root / 'p4_service').write_text('1 66 5 300 90 5 0\n')
+    queue = root / 'sys/block/loop0/queue'
+    queue.mkdir(parents=True)
+    (queue / 'nr_requests').write_text('32\n')
     (root / 'cpuinfo').write_text('isa : rv32imafc_zbb\nhart isa : rv32imafc_zbb\n' * 2)
     script = (tools / 'profile-kernel-idle.sh').read_text().split('# One blocked read')[0]
     script = script.replace('/sys/kernel/board/', d + '/').replace('/proc/', d + '/')
     script = script.replace('/sys/', d + '/sys/')
     script += '\nmethod=1\nsnapshot before\necho "$sample"\n'
     results = subprocess.check_output(['sh', '-c', script], text=True).splitlines()
-    for field in ['systimer 113 172', 'ipi 13 7', 'ctxt 202', 'softirq 15', 'zbb 2']:
+    for field in ['systimer 113 172', 'ipi 13 7', 'ctxt 202', 'softirq 15', 'zbb 2',
+                  'loop0_requests 32', 'loops 1', 'scan1_largest 64', 'service_1_66 5 300 90 5 0']:
         assert 'K before ' + field in results
     (root / 'interrupts').write_text('17: 11 0 CLIC esp32p4-systimer\n')
     assert subprocess.call(['sh', '-c', script]) != 0
