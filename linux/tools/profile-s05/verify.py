@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""Confirm stock boot, then edit and reboot a disposable emulator image twice."""
+"""Confirm stock boot, then edit and reboot a disposable emulator image."""
 import argparse
 from pathlib import Path
 import subprocess as sp
@@ -26,8 +26,24 @@ def main():
         sp.run([sys.executable,HERE.parents[2]/'tools/p4linux.py',args.board,
                 '--image',fw,'--mode','all','--cache',args.cache,'--logs',wd/'logs',
                 '--timeout','720'],check=True)
+    roundtrip(args)
+
+
+def roundtrip(args):
     with tempfile.TemporaryDirectory() as name:
-        raw=image(args.base,args.bins,'roundtrip',False,Path(name))
+        wd=Path(name)
+        raw=image(args.base,args.bins,'roundtrip',False,wd)
+        if args.board=='stamp':
+            # Inject a harmless file into the pristine drive BEFORE boot.
+            # boot-edit refuses any access on boards with a USB controller.
+            if raw[0xf80000:]!=b'\xff' * 0x80000:
+                raise ValueError('expected an unused second slot and metadata')
+            fat=wd/'fat.img'
+            fat.write_bytes(raw[0xf40000:0xf80000])
+            program=wd/'main.sh'
+            program.write_bytes(b'id -u > /tmp/.s05-ran\r\n')
+            sp.run(['mcopy','-o','-i',fat,program,'::main.sh'],check=True)
+            raw=raw[:0xf40000]+fat.read_bytes()+raw[0xf80000:]
     saved=guest(args.cache,raw,save=True,check=b'MB_SAVED',detached=args.board=='stamp')
     if saved[0xf40000:]==raw[0xf40000:]:
         raise RuntimeError('flash did not change')

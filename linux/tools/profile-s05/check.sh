@@ -30,6 +30,16 @@ umask 077
 m5-config set hostname cfg-roundtrip >/run/cfg-save 2>&1 || fail save
 grep -q 'saved to flash' /run/cfg-save || fail ack
 [ "$(m5-config get hostname)" = cfg-roundtrip ] || fail readback
+# Stamp P4 exposes its FAT via USB. boot-edit must refuse a second writer.
+for controller in /sys/class/udc/*; do
+	[ -e "$controller" ] || continue
+	if boot-edit --ls >/run/s05-save 2>&1; then fail concurrent; fi
+	grep -q 'this board has a USB drive' /run/s05-save || fail owner
+	[ "$(cat /tmp/.s05-ran)" = 1000 ] || fail initial_uid
+	echo MB_SAVED
+	echo MB_DONE
+	exit 0
+done
 printf '%s\n' 'id -u > /tmp/.s05-ran' | boot-edit --put main.sh >/run/s05-save 2>&1 || fail edit
 grep -q 'saved to flash' /run/s05-save || fail edit_ack
 echo MB_SAVED

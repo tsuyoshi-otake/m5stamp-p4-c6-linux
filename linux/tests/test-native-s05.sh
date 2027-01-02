@@ -34,4 +34,11 @@ export TARGET_DIR
 sh -e "$build/install"
 test "$(readlink "$TARGET_DIR/etc/init.d/S05tmpfs")" = ../../usr/lib/board/s05tmpfs
 test -x "$TARGET_DIR/etc/init.d/S05tmpfs"
+# Reject incomplete or mixed measurement sets before publishing the tables.
+python3 "$linux/tools/profile-s05/report.py" stamp "$tests/samples.txt" > "$build/result"
+sed '1d' "$tests/samples.txt" > "$build/short"
+if python3 "$linux/tools/profile-s05/report.py" stamp "$build/short" 2>/dev/null; then
+	echo 'Missing profile accepted' >&2
+	exit 1
+fi
 echo 'PASS native S05tmpfs'

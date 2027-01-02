@@ -112,7 +112,7 @@ The release images are set up as a development board. The security model (#60–
 Every board gets its own credentials on first boot; no SSID or password is shared between boards.
 
 - On first boot `S05tmpfs` writes `credentials.txt` to the USB drive: `device_id=`, `password=` (SSH/console password of user `m5`), `root_password=` (the `su` password, #37), and, while `wpa_supplicant.conf` is still the shipped default, `ssid=m5-<device_id>` and `psk=`. A `credentials.txt` written by an older image has no `root_password=`; the board generates one and appends it on the first boot of this image. That `wpa_supplicant.conf` is rewritten with the new SSID and passphrase, and `channel=` (1, 6 or 11, chosen from the device id) is added to `config.txt`.
-- The same values are printed once on the serial console as `ES_CREDENTIALS NEW: ...` and are readable as root in `/tmp/credentials.txt`. **The serial log then contains the password; redact that line before sharing logs.**
+- On this M3-lab branch, `ES_CREDENTIALS NEW` confirms generation. Read the values on the drive or as root in `/tmp/credentials.txt`. **Keep the output private.** Earlier firmware may also print passwords at boot. Redact them before sharing any log.
 - The generated files are written to flash during that first boot (`ES_CREDENTIALS: saved to flash` in the serial log).
 - `password=` is applied to user `m5` at every boot, and `root_password=` to `root` for `su` (#37). To change one, edit it (8-64 characters, no `:`) in `credentials.txt` and save it; the board applies it a few seconds later. An invalid `root_password=` keeps root locked (`root:!`). `passwd` over SSH only lasts until the next boot.
 - There is no forced password change at first login: the password is already random per device, and the image has no built-in fallback password. If `password=` cannot be applied (`ES_CREDENTIALS` on the console), password login for `m5` stays disabled; SSH keys still work.
@@ -514,7 +514,7 @@ esptool.py --chip esp32p4 --port COM10 --baud 460800 \
    - Live network status is available as `/run/status.txt` over SSH or serial. The exported USB drive is strictly dedicated to boot configuration (`cmdline.txt`, `config.txt`, `wpa_supplicant.conf`).
    - Network settings (`wpa_supplicant.conf`, `config.txt`), `password=`/`root_password=` and `authorized_keys`/`root_authorized_keys` take effect at once. Saving a `config.txt` applies only the keys that changed (#39): `debug`, `hostname`, `country`, `ntp_server` and `wifi_txpower` update without touching Wi-Fi (the new hostname answers `.local` queries immediately); `wifi_ssid`/`wifi_psk`/`wifi_pmf` and `wpa_supplicant.conf` reload the running `wpa_supplicant` with SIGHUP and renew the DHCP lease instead of re-execing it, falling back to a full restart if the new settings do not associate (the reload still re-associates, so the link drops for about as long as a restart; correcting a wrong PSK brings the address back without a reboot); `wifi_mode` and unknown keys still do a full restart; and boot-only keys such as `sdio_mhz`, `ssh_password_auth`, `watchdog` and `maxcpus` just log `ES_CONFIG: <key>= changed; applies at the next boot`. Overlapping saves queue instead of running two restarts. `cmdline.txt` is only a copy of `/proc/cmdline` for reference: the kernel command line comes from the DTB, and editing the file has no effect.
    - The kernel (`/sys/kernel/board/boot_commit`, patch `0072`) writes the image to the inactive flash slot, verifies its CRC, and only then writes the metadata that switches slots, in the format the boot shim checks at every boot. It rewrites only the sectors that differ from what the slot already holds and rests between flash operations, so Wi-Fi and SSH keep working during the write (#43). Power loss during the write leaves the previous slot active. If the kernel cannot write flash, the image is staged in PSRAM and the board reboots so the boot shim writes it (`Rebooting to commit the image to flash`); `auto_reboot=no` in `config.txt` turns that fallback reboot off.
-3. Open `credentials.txt` on the USB drive (or read the `ES_CREDENTIALS NEW` line in the serial log) and connect to the Wi-Fi SSID `ssid=` with the passphrase `psk=`.
+3. Open `credentials.txt` on the USB drive (or read `/tmp/credentials.txt` as root on the console) and connect to the Wi-Fi SSID `ssid=` with the passphrase `psk=`.
 4. Your device will receive an IP address such as `192.168.4.2`.
 5. Open a terminal and SSH into the board:
    ```bash
@@ -535,6 +535,13 @@ command or press Enter for the shell prompt. Use `exit` to free the shell
 and return to standby. Open sessions stay open without an idle timeout.
 [Emulator measurements](linux/tests/console-2027-01-02.md) show 476 KiB
 saved when all local consoles are waiting for input.
+
+**Native S05tmpfs.** On a configured M3-lab emulator image,
+S05 took **1.937 → 1.683 s**. CPU time fell by **13.9%**
+and peak additional NOMMU process memory fell from **2,908 to 1,148 KiB**.
+The compressed filesystem grew by 20 KiB. The default build uses RV32IMAC.
+Hardware validation is pending.
+[First boot, configured boot and optional Zbs results](linux/tests/s05tmpfs-2027-01-02.md)
 
 **Native settings tool.** On this M3-lab branch, `m5-config` runs in C.
 The emulator measured **560 → 44 KiB** of additional NOMMU process

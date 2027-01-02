@@ -95,6 +95,12 @@ Wi-Fi の接続条件が異なる測定や `init=/bin/sh` の測定を混ぜな�
 Enter だけでもシェルが起動する。起動済みのシェルは `exit` で閉じるまで残る。
 [未操作時の測定と再接続テスト](linux/tests/console-2027-01-02.md)を参照。
 
+M3-lab の `S05tmpfs` は post-build で `/usr/lib/board/s05tmpfs` を指す。旧シェルは比較用。
+変更時は `sh linux/tests/test-native-s05.sh` と[起動比較](linux/tools/profile-s05/README.md)を実行する。
+[結果](linux/tests/s05tmpfs-2027-01-02.md)と同じ初回・設定済みを区別し、保存の可否と
+再起動後のアカウント・自動実行・設定を確認する。資格情報や UART ログは公開しない。
+`S05_ZBS=1` は命令対応を確認した P4 向けに限る。
+
 設定ツールの変更では `sh linux/tests/test-native-m5-config.sh` と[ゲスト比較](linux/tools/profile-config/README.md)を実行する。
 [計測値](linux/tests/m5-config-2027-01-02.md)はプロセスプールの追加ピークと操作単位の CPU 時間で比較する。
 一時 FAT の未確認保存、仮想フラッシュの再起動試験、実機の保存確認を区別する。USB 所有中は強制解除しない。
