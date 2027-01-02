@@ -61,6 +61,17 @@ python3 tools/p4linux.py stamp --image "$IMAGE" --cache "$CACHE" --mode hosted \
   --require-dhcp --timer-control lowres --dtc "$DTC" --timeout 850
 ```
 
+## 実機候補の再比較
+
+上記のC6試験でタイムアウトがなかった構成を選び、両方とも[前回の統合ゲスト](hosted-2027-01-02.md)の同じユーザー空間で再比較した。候補は公開シンボル削減版に `highres=off` を指定。各1起動、計測シェル開始後65秒待機、無線なしで50秒間。[開始値と終了値](kernel-candidate.csv)のimageは起動引数変更前、probeは計測用に再構成した後のSHA-256。
+
+| 構成 | IRQ/秒 | busy / 全tick | CPU (%) | MemAvailable (KiB) | Slab (KiB) | 最大連続空き (B) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 比較元 | 499.94 | 4 / 10009 | 0.0400 | 7,744 | 5,644 | 5,562,368 |
+| 実機候補 | 3.69 | 5 / 10020 | 0.0499 | 10,016 | 3,908 | 5,599,232 |
+
+MemAvailableの増加は2,272 KiB。割り込みは99.3%減少した。CPU時間の差は1 tickで、負荷の改善は確認できなかった。
+
 ## イメージ照合用SHA-256
 
 - 前回の統合ゲストのユーザー空間と公開シンボル削減版の結合イメージ（タイマー起動引数の変更前） `f8e73f1adbbd41ef125ba39fcbe604c7c857ddae641cc40e0418639b995fdb67`
