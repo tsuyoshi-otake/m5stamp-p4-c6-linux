@@ -51,3 +51,10 @@ assert settings('direct,frag1')['SQUASHFS_FRAGMENT_CACHE_SIZE'] == '1'
 rejects(settings, 'tiny,standard')
 rejects(settings, 'q128,q96')
 assert len(settings('quietbug,nomisc,notrace')) == 3
+
+storage = runpy.run_path(str(Path(__file__).resolve().parents[1] /
+                             'tools/profile-kernel.py'))['printk_storage']
+symbols = ['0 10000 b __log_buf', '10 6000 d _printk_rb_static_descs',
+           '20 2c000 d _printk_rb_static_infos']
+assert storage(symbols[:2]) is None
+assert storage(symbols + symbols) == (65536, 24576, 180224)

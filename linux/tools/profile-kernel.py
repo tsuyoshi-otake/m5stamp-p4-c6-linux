@@ -32,6 +32,19 @@ def groups(lines):
         yield key, total
 
 
+def printk_storage(symbols):
+    """Count the static ring once even if the ELF contains aliases."""
+    fields = ('__log_buf', '_printk_rb_static_descs', '_printk_rb_static_infos')
+    table = {}
+    for line in symbols:
+        parts = line.split()
+        if len(parts) == 4 and parts[2] in 'bBdD' and parts[3] in fields:
+            table[parts[3]] = int(parts[1], 16)
+    if len(table) == len(fields):
+        return tuple(table[key] for key in fields)
+    return None
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("debug", type=Path)
@@ -55,6 +68,9 @@ def main():
                                              ".init.text", ".init.data", ".data..percpu", ".rela.dyn"):
             print("section", *fields[:2])
     symbols = subprocess.check_output([a.cross + "nm", "-S", "--defined-only", elf], text=True)
+    ring = printk_storage(symbols.splitlines())
+    if ring:
+        print("printk_bytes text descriptors metadata total", *ring, sum(ring))
     for key, size in groups(symbols.splitlines()):
         print("attributed", key, size)
     mods = sorted((a.root / "lib/modules").rglob("*.ko"))
