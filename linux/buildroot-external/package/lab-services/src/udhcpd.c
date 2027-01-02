@@ -309,11 +309,29 @@ static void event(int sig)
 	else stop = 1;
 }
 
+static const char *ready_path;
+
+static void ready_notify(void)
+{
+	struct sockaddr_un dest = { .sun_family = AF_UNIX };
+	if (!ready_path || strncmp(ready_path, "/run/.ap-ready.", 15) ||
+	    strchr(ready_path + 15, '/') || strlen(ready_path) >= sizeof(dest.sun_path))
+		return;
+	strcpy(dest.sun_path, ready_path);
+	int sock = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+	if (sock >= 0) {
+		pid_t pid = getpid();
+		sendto(sock, &pid, sizeof(pid), MSG_NOSIGNAL, (struct sockaddr *)&dest, sizeof(dest));
+		close(sock);
+	}
+}
+
 static int serve(struct server *s, int fd)
 {
 	struct pollfd watch = { .fd = fd, .events = POLLIN };
 	uint8_t input[1500], out[REPLY_SIZE];
 	restore(s, seconds(CLOCK_MONOTONIC), seconds(CLOCK_REALTIME));
+	ready_notify();
 	while (!stop) {
 		if (flush) {
 			flush = 0;
@@ -340,7 +358,7 @@ static int serve(struct server *s, int fd)
 	return 0;
 }
 
-int main(int argc, char **argv)
+int main(int argc, char **argv, char **envp)
 {
 	int i = 1, foreground = 0;
 	const char *file = "/etc/udhcpd.conf";
@@ -369,6 +387,9 @@ int main(int argc, char **argv)
 	char pid[24];
 	format_text(pid, sizeof(pid), "%ld\n", (long)getpid());
 	if (write_text(s.pidfile, pid)) ERROR("cannot write pidfile");
+	else for (; envp && *envp; ++envp)
+		if (!strncmp(*envp, "M5_AP_READY=", 12))
+			ready_path = *envp + 12;
 	int rc = serve(&s, fd);
 	unlink(s.pidfile);
 	close(fd);
