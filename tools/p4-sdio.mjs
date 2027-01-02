@@ -5,6 +5,7 @@ import { initSync, WasmEmulator } from './www/pkg/esp_emu.js';
 import { CosimPump, unpackFrame } from './www/cosim.js';
 import { SdioBridge } from './www/sdio-bridge.js';
 import pb from './www/vendor/esp_cosim_pb.js';
+import { queuedPacket, slcCompletion } from './p4-slc.mjs';
 
 const board = process.argv[2];
 if (!['stamp', 'tab5'].includes(board)) throw Error('Expected stamp or tab5');
@@ -43,33 +44,21 @@ function cisRegisters() {
 
 // _send is the frame hook in the pinned bridge. Keep traffic and payloads
 // private. Report only transfer sizes and whether each read contained data.
-// On 1.7.0 the SDIO slave can acknowledge the port read with all zeros.
-// Use the actual packet queued by this C6, never a canned boot event.
-// C6 SLC0RX_LINK_ADDR, sdio_slave_ll.h and the SLC2 descriptor format.
-function queuedPacket(c6, req) {
-  if (req.write || !req.extended || req.function !== 1 ||
-      req.address + req.readLen !== 0x1f800 || req.readLen < 12 || req.readLen > 4096) return;
-  const inRam = (addr, len) => addr >= 0x40800000 && addr + len <= 0x40880000;
-  const head = Buffer.from(c6.read_memory(0x60017040, 4)).readUInt32LE();
-  if (!inRam(head, 12) || head % 4) return;
-  const desc = Buffer.from(c6.read_memory(head, 12));
-  const flags = desc.readUInt32LE();
-  const length = (flags >>> 14) & 0x3fff;
-  const buffer = desc.readUInt32LE(4);
-  if (length !== req.readLen || length > (flags & 0x3fff) || !inRam(buffer, length) ||
-      (flags >>> 30) !== 3 || desc.readUInt32LE(8)) return;
-  return c6.read_memory(buffer, length);
-}
-
 class C6Bridge extends SdioBridge {
   cis = cisRegisters();
   pending = new Map();
   direct = 0;
+  readingCounter = false;
   extended = 0;
   _send(port, message) {
     const transfer = message.sdioHostTransfer;
     if (transfer) {
       const req = transfer.transfer;
+      // Linux reads the 20-bit packet length in successive CMD52s. Large
+      // C6 execution quanta can roll the low byte between those reads.
+      // Reduce the scheduling quantum, never replace a counter value.
+      this.readingCounter = !req.extended && req.function === 1 && !req.write &&
+        req.address >= 0x60 && req.address <= 0x62;
       this.pending.set(String(transfer.id), {req, queued: queuedPacket(c6, req)});
     }
     const reply = message.busReply;
@@ -79,6 +68,7 @@ class C6Bridge extends SdioBridge {
       this.pending.delete(key);
       if (!req) fail('Unmatched SDIO reply');
       if (!req.extended) {
+        if (req.address === 0x62 || !reply.ack) this.readingCounter = false;
         this.direct++;
         if (reply.ack && !req.write && req.function === 0 && this.cis.has(req.address))
           reply.data = Uint8Array.of(this.cis.get(req.address));
@@ -86,11 +76,8 @@ class C6Bridge extends SdioBridge {
           log(`CMD52 count=${this.direct} ack=${Number(reply.ack)}`);
       } else {
         this.extended++;
-        if (reply.ack && queued && reply.data?.length === queued.length &&
-            queued.some(Boolean) && !reply.data.some(Boolean)) {
-          reply.data = queued;
-          log(`C6 DMA descriptor supplied ${queued.length} bytes`);
-        }
+        if (complete(req, queued, reply))
+          log(`C6 DMA descriptor supplied ${reply.data.length} bytes, RX_EOF raised`);
         const payload = req.write ? req.data : reply.data;
         const nonzero = Number(payload?.some(b => b !== 0) || false);
         log(`CMD53 count=${this.extended} cmd52=${this.direct} fn=${req.function}` +
@@ -144,7 +131,10 @@ function expander(addr) {
 function emit(chip, text) {
   for (const s of text.replaceAll('\r', '').split('\n')) {
     if (!s) continue;
-    const line = /credential|pass(word|phrase|wd)|ssid\s*[:=]|psk\s*[:=]|secret|private key/i.test(s)
+    // Keep the service marker while discarding the entire SSID suffix.
+    const line = chip === 'P4' && s.startsWith('M3-lab: SoftAP started (SSID:')
+      ? 'M3-lab: SoftAP started [redacted]'
+      : /credential|pass(word|phrase|wd)|ssid\s*[:=]|psk\s*[:=]|secret|private key/i.test(s)
       ? '[credentials redacted]' : s;
     process.stdout.write(chip + ' ' + line + '\n');
     if (chip === 'P4' && (line.startsWith('~ # ') ||
@@ -159,7 +149,8 @@ function emit(chip, text) {
 console.log = () => {};
 console.warn = (...args) => emit('BRIDGE WARN', args.join(' '));
 console.error = (...args) => emit('BRIDGE ERROR', args.join(' '));
-initSync({module: readFileSync('./www/pkg/esp_emu_bg.wasm')});
+const moduleBytes = readFileSync('./www/pkg/esp_emu_bg.wasm');
+const wasm = initSync({module: moduleBytes});
 const p4 = new WasmEmulator('esp32p4');
 p4.load_rom_elf(readFileSync('rev0.elf'));
 p4.load_efuse(readFileSync('rev1.3.efuse'));
@@ -175,6 +166,7 @@ c6.load_firmware(readFileSync('c6.bin'));
 if (existsSync('c6.elf')) c6.load_app_elf(readFileSync('c6.elf'));
 
 const resetPin = tab5 ? 15 : 42;
+const complete = slcCompletion(c6, wasm, moduleBytes);
 const bridge = new C6Bridge({resetPin, onError: fail});
 const parts = {sdio: bridge.hostPort};
 if (tab5) {
@@ -186,7 +178,9 @@ const slave = new CosimPump(c6, {sdio: bridge.slavePort});
 const ready = await Promise.all([host.waitForDevice(), slave.waitForDevice()]);
 if (!ready.every(Boolean)) fail('Virtual parts did not attach');
 log(`CIS=synthetic reset_gpio=${resetPin} expanders=${tab5 ? '0x43,0x44' : 'none'}`);
-slave.start(text => emit('C6', text), fail, {batchInstructions: 50000});
+slave.start(text => emit('C6', text), fail, {
+  batchInstructions: () => bridge.readingCounter ? 64 : 50000,
+});
 host.start(text => emit('P4', text), fail, {
   batchInstructions: 50000,
   onBatch() {

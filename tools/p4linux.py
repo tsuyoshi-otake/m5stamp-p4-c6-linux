@@ -280,7 +280,8 @@ def prepare_wasm(wd, args):
             if not member.isfile():
                 raise ValueError("Not a regular WASM member")
             target.write_bytes(tar.extractfile(member).read())
-    shutil.copyfile(Path(__file__).with_name("p4-sdio.mjs"), wd/"p4-sdio.mjs")
+    for script in ("p4-sdio.mjs", "p4-slc.mjs"):
+        shutil.copyfile(Path(__file__).with_name(script), wd/script)
     if args.c6_elf:
         shutil.copyfile(args.c6_elf, wd/"c6.elf")
 
