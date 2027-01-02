@@ -28,7 +28,7 @@ static int check(void)
 		if (pattern) memset(buf, 255, sizeof(buf));
 		memcpy(guard, buf, sizeof(buf));
 		for (unsigned shift=0; shift<=3; ++shift)
-			for (unsigned n=0; n<=1500; n+=(n<64 || n>=1496 ? 1 : 9)) {
+			for (unsigned n=0; n<=1500; n+=(n<64 || n>=1488 ? 1 : 9)) {
 				unsigned char *p = buf + 4 + shift;
 				unsigned seed = n % 2 ? 0xffff : 1;
 				if (sum16(seed, p, n) != ref(seed, p, n)) return 1;

@@ -10,3 +10,4 @@ for n in 0 1; do
 	"$tmp/check"
 done
 python3 tools/profile-rv32/report.py tests/rv32/samples.txt
+python3 tools/profile-rv32/report.py tests/rv32/boundary.txt
