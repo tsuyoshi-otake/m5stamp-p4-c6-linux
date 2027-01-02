@@ -1,0 +1,85 @@
+INPUT stamp c0f56b3da3669039e5a128dc0bb8242cfffb0b524e32153cec301b50de13f816
+SHA256 p4.bin 47d65567e0f915f37fe1837e9f1c6afd0a5f19d51e2f719b80afc66bf9ba4f1e
+SHA256 c6.bin 1bdd44ac2c822384818b3387691262dbcbde1f2a7a4c1cd2231bece2c12a73f6
+SHA256 p4-sdio.mjs cc7255c49e7cd281b820e52481ca242af13a95fef29678abb495848cdabe7fa6
+EVENT interface
+EVENT dhcp_pending
+EVENT ap
+IDLE start 104 warmup 65 seconds 50 wait fifo
+IDLE before process 1 (init) 32768
+IDLE before sched 1 (init) 222.794253 656
+IDLE before process 104 (probe) 557056
+IDLE before process 105 (bootsyncd) 40960
+IDLE before sched 105 (bootsyncd) 75.919001 54
+IDLE before process 106 (mdnsd) 24576
+IDLE before sched 106 (mdnsd) 3.397999 4
+IDLE before process 108 (inetd) 28672
+IDLE before sched 108 (inetd) 1.862187 3
+IDLE before process 50 (syslogd) 28672
+IDLE before sched 50 (syslogd) 0.595375 6
+IDLE before process 77 (respawn) 20480
+IDLE before sched 77 (respawn) 0.472875 2
+IDLE before process 78 (other) 1892352
+IDLE before sched 78 (other) 451.717446 114
+IDLE before process 81 (respawn) 20480
+IDLE before sched 81 (respawn) 0.298124 2
+IDLE before process 82 (udhcpd) 32768
+IDLE before sched 82 (udhcpd) 2.155000 3
+IDLE before pool total 10485760
+IDLE before pool largest_free 4194304
+IDLE before pool alloc_fail 0
+IDLE before pool fallback 0
+IDLE before pool user_denied 0
+IDLE before pool system_alloc_fail 0
+IDLE before pool used 2678784
+IDLE before probe_vsize 557056
+IDLE before used_without_probe 2121728
+IDLE before vsize_without_probe 2121728
+IDLE before MemAvailable 7052 kB
+IDLE before wlan0 present
+IDLE before udp67 present
+IDLE before uptime 180.48 357.58
+IDLE before cpu 131 0 207 35758 0 0 0 0 0 0
+IDLE before cpu0 51 0 57 17939 0 0 0 0 0 0
+IDLE before cpu1 79 0 150 17818 0 0 0 0 0 0
+IDLE before ctxt 28815
+IDLE before processes 126
+IDLE after uptime 230.49 457.59
+IDLE after cpu 131 0 208 45759 0 0 0 0 0 0
+IDLE after cpu0 51 0 57 22940 0 0 0 0 0 0
+IDLE after cpu1 79 0 150 22818 0 0 0 0 0 0
+IDLE after ctxt 34005
+IDLE after processes 126
+IDLE after process 1 (init) 32768
+IDLE after sched 1 (init) 222.794253 656
+IDLE after process 104 (probe) 573440
+IDLE after process 105 (bootsyncd) 40960
+IDLE after sched 105 (bootsyncd) 81.227689 60
+IDLE after process 106 (mdnsd) 24576
+IDLE after sched 106 (mdnsd) 3.397999 4
+IDLE after process 108 (inetd) 28672
+IDLE after sched 108 (inetd) 1.862187 3
+IDLE after process 50 (syslogd) 28672
+IDLE after sched 50 (syslogd) 0.595375 6
+IDLE after process 77 (respawn) 20480
+IDLE after sched 77 (respawn) 0.472875 2
+IDLE after process 78 (other) 1892352
+IDLE after sched 78 (other) 452.074821 119
+IDLE after process 81 (respawn) 20480
+IDLE after sched 81 (respawn) 0.298124 2
+IDLE after process 82 (udhcpd) 32768
+IDLE after sched 82 (udhcpd) 2.155000 3
+IDLE after pool total 10485760
+IDLE after pool largest_free 4194304
+IDLE after pool alloc_fail 0
+IDLE after pool fallback 0
+IDLE after pool user_denied 0
+IDLE after pool system_alloc_fail 0
+IDLE after pool used 2695168
+IDLE after probe_vsize 573440
+IDLE after used_without_probe 2121728
+IDLE after vsize_without_probe 2121728
+IDLE after MemAvailable 7052 kB
+IDLE after wlan0 present
+IDLE after udp67 present
+EVENT done
