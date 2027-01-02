@@ -10,8 +10,12 @@ out=$base/$variant
 mkdir -p "$out"
 export ES_BOARD=stamp-p4
 export NOMMU_POOL_BESTFIT=1 NOMMU_USER_RESERVE=1 NOMMU_SYSTEM_MARK=1
+unset P4_KERNEL_TRIM
+case "$variant" in
+	bfq|kyber|both) export P4_KERNEL_TRIM=$variant ;;
+esac
 export P4_KERNEL_LAB=$variant
-[[ $variant != baseline ]] || unset P4_KERNEL_LAB
+case "$variant" in baseline|bfq|kyber|both) unset P4_KERNEL_LAB ;; esac
 if [[ ",$variant," == *,exports,* ]]; then
 	nm=$base/baseline/buildroot/host/bin/riscv32-buildroot-linux-uclibc-nm
 	keep=$(python3 tools/kernel-exports.py "$base/baseline/buildroot/target/lib/modules" "$out" --nm "$nm")
@@ -22,3 +26,10 @@ if [[ ",$variant," == *,exports,* ]]; then
 	python3 tools/kernel-exports.py "$out/buildroot/target/lib/modules" "$keep" --nm "$nm" \
 		--verify "$out/buildroot/build/linux-custom/Module.symvers"
 fi
+build=$out/buildroot
+export CROSS_COMPILE=$build/host/bin/riscv32-buildroot-linux-uclibc-
+mkdir -p "$out/profile"
+cp "$build/build/linux-custom/.config" "$out/profile/kernel.config"
+cp "$build/build/linux-custom/vmlinux" "$out/profile/"
+python3 tools/profile-kernel.py "$out/profile" "$build/target" > "$out/profile/kernel.txt"
+wc -c < "$build/build/linux-custom/arch/riscv/boot/Image" > "$out/profile/image.bytes"
