@@ -1,0 +1,27 @@
+--- a/sdio/esp_sdio.c
++++ b/sdio/esp_sdio.c
+@@ -1005,2 +1005,10 @@
++/* Test-only counters for #102. The single TX worker owns all writes. */
++static unsigned int es_tx_waits;
++static unsigned int es_tx_read_errors;
++static unsigned int es_tx_no_credit;
++module_param(es_tx_waits, uint, 0444);
++module_param(es_tx_read_errors, uint, 0444);
++module_param(es_tx_no_credit, uint, 0444);
++
+ static int is_sdio_write_buffer_available(u32 buf_needed)
+ {
+@@ -1024,2 +1032,5 @@
+-				retry--;
+-				usleep_range(100, 200);
++				WRITE_ONCE(es_tx_waits, READ_ONCE(es_tx_waits) + 1);
++				if (ret)
++					WRITE_ONCE(es_tx_read_errors, READ_ONCE(es_tx_read_errors) + 1);
++				retry--;
++				usleep_range(100, 200);
+@@ -1039,2 +1050,3 @@
+-		drop_n++;
+-		if (drop_n <= 16 || !(drop_n % 32))
++		WRITE_ONCE(es_tx_no_credit, READ_ONCE(es_tx_no_credit) + 1);
++		drop_n++;
++		if (drop_n <= 16 || !(drop_n % 32))
