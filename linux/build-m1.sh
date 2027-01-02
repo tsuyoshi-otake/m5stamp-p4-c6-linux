@@ -37,6 +37,9 @@ does not change any image.
 console tail, #26); set PSTORE=0 to leave it out.  On hardware the console
 record keeps the panic across both the panic=5 restart and a watchdog reset
 of a hung kernel, together with a dmesg-ramoops record.
+Set P4_PACKAGE_REUSE=1 only for repeated development builds with an unchanged
+toolchain, source lock and dependencies. Reuses matching lab BusyBox,
+wpa_supplicant and Dropbear packages. Leave unset for release builds.
 Set BUILDROOT_JLEVEL=1 to serialize nested Buildroot package makes.
 This is useful for BusyBox versions whose generated applet tables are not safe
 when install-noclobber is invoked in parallel.
@@ -2645,6 +2648,26 @@ if ! $c68_top_profile &&
 	echo "UP profile gate failed: C68 BusyBox fragment leaked into UP config" >&2
 	exit 1
 fi
+# Only successful builds may seed the next incremental build. Invalidate
+# the old stamp before dirclean so a failed build cannot appear reusable.
+declare -A lab_keys=()
+refresh_lab_package() {
+	local name=$1 key stamp="$br_output/.reuse-$1.sha256"
+	shift
+	if $lab_profile && [[ ${P4_PACKAGE_REUSE:-0} == 1 ]]; then
+		key=$(python3 "$script_dir/tools/package-inputs.py" \
+			"$script_dir/tools/package-inputs.py" "$script_dir/build-m1.sh" \
+			"$br_output/.config" "$buildroot_for_make/package/$name" \
+			"$global_patch_stage" "$external_root/package/board-profiles" "$@")
+		lab_keys[$name]=$key
+		if [[ $(cat "$stamp" 2>/dev/null) == "$key" ]]; then
+			echo "Reusing unchanged lab package $name" >&2
+			return 0
+		fi
+	fi
+	rm -f -- "$stamp"
+	make "${make_args[@]}" "$name-dirclean"
+}
 if $network_profile; then
 	# ESP-Hosted is supplied through a local, version-locked source tree and
 	# receives board patches from BR2_EXTERNAL.  Buildroot does not track a
@@ -2653,8 +2676,9 @@ if $network_profile; then
 	# and compiler cache remain intact while ensuring the tested module matches
 	# the checked-in patch series.
 	make "${make_args[@]}" esp-hosted-ng-dirclean
-	make "${make_args[@]}" wpa_supplicant-dirclean
-	make "${make_args[@]}" busybox-dirclean
+	refresh_lab_package wpa_supplicant
+	read -r -a fragments_for_cache <<<"$busybox_fragments"
+	refresh_lab_package busybox "${fragments_for_cache[@]}"
 	# The non-lab S40network shares the module loader and process helpers
 	# with bootsyncd, outside its own local-site source checksum.
 	if ! $lab_profile; then
@@ -2671,7 +2695,7 @@ if $ssh_profile; then
 	# Dropbear's localoptions header is appended during its extract hook.  A
 	# reused Buildroot output otherwise keeps the previous profile's generated
 	# header even when BR2_PACKAGE_DROPBEAR_LOCALOPTIONS_FILE changes.
-	make "${make_args[@]}" dropbear-dirclean
+	refresh_lab_package dropbear "$localoptions"
 fi
 if [[ "${C68_L3_SMOKE:-0}" == "1" ]]; then
 	# The L3 endpoint is a kernel patch, so a reused linux-custom tree can
@@ -2736,6 +2760,11 @@ if [[ "${LINUX_ONLY:-0}" == "1" ]]; then
 	exit 0
 fi
 make "${make_args[@]}" all
+for name in "${!lab_keys[@]}"; do
+	stamp="$br_output/.reuse-$name.sha256"
+	printf '%s\n' "${lab_keys[$name]}" >"$stamp.tmp"
+	mv -f -- "$stamp.tmp" "$stamp"
+done
 wdt_crash_fail_closed_after_linux
 wdt_inject_fail_closed_after_linux
 
