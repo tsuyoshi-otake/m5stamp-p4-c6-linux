@@ -47,7 +47,7 @@ request boot-commit staged from user space).
 +obj-$(CONFIG_ESP32P4_SLEEP)	+= esp32p4-sleep.o
 --- /dev/null
 +++ b/drivers/misc/esp32p4-sleep.c
-@@ -0,0 +1,1112 @@
+@@ -0,0 +1,1120 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Deep Sleep through the boot shim (#56).
@@ -1051,7 +1051,15 @@ request boot-commit staged from user space).
 +	if (action == SYS_RESTART && pending_state == SLEEP_REBOOT_WAIT) {
 +		struct timespec64 now;
 +
-+		if (time_after_eq(jiffies, pending_deadline)) {
++		/* Sample the same tick for the deadline test and the timing.
++		 * Unsigned subtraction also handles a jiffies wrap during rcK.
++		 */
++		unsigned long notified = jiffies;
++		unsigned long accepted = pending_deadline - SLEEP_REBOOT_TIMEOUT;
++
++		pr_info("sleep: seq=%u reboot_notify_ms=%u\n", pending.seq,
++			jiffies_to_msecs(notified - accepted));
++		if (time_after_eq(notified, pending_deadline)) {
 +			invalidate_pending_request();
 +			pending_state = SLEEP_IDLE;
 +			pending_timeout_seq = 0;

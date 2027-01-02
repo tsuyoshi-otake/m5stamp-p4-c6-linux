@@ -8,6 +8,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <stddef.h>
+#include <stdarg.h>
+#include <limits.h>
 #ifdef _MSC_VER
 #define __attribute__(a)
 #endif
@@ -23,12 +26,45 @@ struct file { int unused; };
 struct kobj_attribute { int unused; };
 struct work_struct { int unused; };
 struct notifier_block { int unused; };
-struct timespec64 { int unused; };
+struct timespec64 { s64 tv_sec; long tv_nsec; };
 struct bin_attribute { size_t size; };
 
 static unsigned long jiffies;
 static u32 mode, seq, value, rtc_pins, level, wakeups, reboots, lp_stage_len;
-static bool committed, updating, running;
+static bool updating, running;
+static struct sleep_request mailbox;
+#undef SLEEP_REQUEST_PA
+#define SLEEP_REQUEST_PA (&mailbox)
+#define committed (mailbox.commit_word == SLEEP_REQUEST_COMMIT)
+static struct timespec64 wall;
+static u32 timing_seq, elapsed_ms, notifications;
+static void capture_log(const char *format, ...)
+{
+	if (strstr(format, "reboot_notify_ms=")) {
+		va_list args;
+		va_start(args, format);
+		timing_seq = va_arg(args, unsigned int);
+		elapsed_ms = va_arg(args, unsigned int);
+		va_end(args);
+		notifications++;
+	}
+}
+
+static u32 ieee_crc32(const void *data, size_t n)
+{
+	const unsigned char *p = data;
+	u32 crc = ~0u;
+	while (n--) {
+		crc ^= *p++;
+		for (int i = 0; i < 8; i++)
+			crc = (crc >> 1) ^ ((crc & 1) ? 0xedb88320u : 0);
+	}
+	return ~crc;
+}
+#define lower_32_bits(n) ((u32)(n))
+#define upper_32_bits(n) ((u32)((n) >> 32))
+#define NSEC_PER_USEC 1000
+#define WRITE_ONCE(p,v) ((p) = (v))
 static char *lp_stage, ram[16384];
 static char *lp_ram = ram, *lp_sys = ram;
 static u32 lp_bytes = sizeof(ram);
@@ -43,12 +79,11 @@ static struct { struct { u32 out; } ctrl; } LP_TSENS;
 #define time_after_eq(x, y) (!time_before(x, y))
 #define mod_delayed_work(...) ((void)0)
 #define cancel_delayed_work(...) ((void)0)
-#define pr_info(...) ((void)0)
+#define pr_info capture_log
+#define jiffies_to_msecs(n) ((unsigned int)((n) * (1000 / HZ)))
 #define pr_warn(...) ((void)0)
-#define ktime_get_real_ts64(t) ((void)0)
+#define ktime_get_real_ts64(t) (*(t) = wall)
 #define mailbox_writeback(...) ((void)0)
-#define invalidate_pending_request() (committed = false)
-#define write_request(r, t, flag) (committed = (flag))
 #define get_random_u32() (seq += 2)
 #define orderly_reboot() (++reboots)
 #define boot_update_pending() updating
@@ -158,7 +193,9 @@ static void reset(void)
 	sleep_prepare_cleanup();
 	assert(!rtc_pins && !temp_sensor);
 	mode = 0;
-	running = updating = committed = false;
+	running = updating = false;
+	memset(&mailbox, 0, sizeof(mailbox));
+	memset(&wall, 0, sizeof(wall));
 	pending_state = SLEEP_IDLE;
 }
 
@@ -215,6 +252,59 @@ static void temp_tests(u32 raw, float now)
 	reset();
 }
 
+/* Reference a fresh mailbox at every reset. Only the boot shim consumes
+ * an accepted record. This test never requests a physical reboot. */
+static void notification_tests(void)
+{
+	reset();
+	notifications = 0;
+	jiffies = ULONG_MAX - 2 * HZ;
+	assert(request("timer_ms=12000") > 0);
+	u32 first = pending.seq;
+	assert(!committed && mailbox.seq == first && mailbox.timer_ms == 12000);
+	assert(request("timer_ms=7000") == -EBUSY);
+	assert(control_store(NULL, NULL, "start mode=sleep", 16) == -EBUSY);
+	assert(control_store(NULL, NULL, "restart mode=always", 19) == -EBUSY);
+	jiffies += 3 * HZ;
+	sleep_timeout_work(NULL);
+	sleep_reboot_notify(NULL, 0, NULL);
+	assert(!committed && !notifications);
+	sleep_reboot_notify(NULL, SYS_RESTART, NULL);
+	assert(committed && mailbox.seq == first && !mailbox.wall_sec_lo);
+	assert(timing_seq == first && elapsed_ms == 3000 && notifications == 1);
+	assert(mailbox.record_crc32 == ieee_crc32(&mailbox, offsetof(struct sleep_request, record_crc32)));
+	sleep_reboot_notify(NULL, SYS_RESTART, NULL);
+	assert(notifications == 1 && committed);
+
+	reset();
+	assert(request("timer_ms=1") > 0);
+	jiffies = pending_deadline;
+	sleep_reboot_notify(NULL, SYS_RESTART, NULL);
+	assert(!committed && pending_state == SLEEP_IDLE && elapsed_ms == 60000);
+	assert(request("timer_ms=2") > 0);
+	sleep_timeout_work(NULL);
+	assert(pending_state == SLEEP_REBOOT_WAIT && !committed);
+	jiffies = pending_deadline - 1;
+	wall.tv_sec = 1800000000;
+	wall.tv_nsec = 123456789;
+	sleep_reboot_notify(NULL, SYS_RESTART, NULL);
+	assert(committed && mailbox.timer_ms == 2 && mailbox.wall_sec_lo == 1800000000);
+	assert(mailbox.wall_usec == 123456 && elapsed_ms == 60000 - 1000 / HZ);
+	assert(mailbox.record_crc32 == ieee_crc32(&mailbox, offsetof(struct sleep_request, record_crc32)));
+
+	reset();
+	assert(request("timer_ms=1000") > 0);
+	jiffies = pending_deadline;
+	sleep_timeout_work(NULL);
+	sleep_reboot_notify(NULL, SYS_RESTART, NULL);
+	assert(!committed && pending_state == SLEEP_IDLE && notifications == 3);
+	assert(request("timer_ms=2000") > 0);
+	updating = true;
+	sleep_reboot_notify(NULL, SYS_RESTART, NULL);
+	assert(!committed && pending_state == SLEEP_IDLE && notifications == 4);
+	reset();
+}
+
 static void pending_tests(void)
 {
 	struct bin_attribute attr = { 512 };
@@ -262,6 +352,12 @@ static void pending_tests(void)
 	assert(!lp_request_valid(&pending));
 	LPPERI.clk_en.ck_en_lp_core = 1;
 	assert(lp_request_valid(&pending));
+	assert(check_request(&pending, false) == SLEEP_SKIP_NONE);
+	running = false;
+	assert(check_request(&pending, false) == SLEEP_SKIP_LP_UNAVAILABLE);
+	pending.timer_ms = 12000;
+	assert(check_request(&pending, false) == SLEEP_SKIP_LP_UNAVAILABLE);
+	running = true;
 	assert(control_store(NULL, NULL, "stop", 4) == -EBUSY && running);
 	reset();
 	mode = LP_MODE_SLEEP;
@@ -289,6 +385,7 @@ int main(void)
 	gpio_tests();
 	temp_tests(146, 39.7f);
 	temp_tests(125, 32.9f);
+	notification_tests();
 	pending_tests();
 	return 0;
 }
