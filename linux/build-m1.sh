@@ -2257,7 +2257,9 @@ profile_fail_closed_after_rootfs() {
 				exit 1
 			fi
 			for required in "${target}/usr/lib/board/network-init" "${target}/usr/lib/board/c6-recover" \
-				"${target}/usr/lib/board/lease-apply" "${target}/usr/bin/m5sh"; do
+				"${target}/usr/lib/board/lease-apply" "${target}/usr/bin/m5sh" \
+				"${target}/usr/bin/m5-config" "${target}/usr/lib/board/m5-config-write" \
+				"${target}/usr/lib/board/m5-config-menu"; do
 				if [[ ! -x "$required" || "$(head -c 4 "$required")" != bFLT ]]; then
 					echo "m3-lab rootfs check failed: missing native executable: ${required}" >&2
 					exit 1

@@ -35,6 +35,7 @@ raw_call:
 	ecall
 	ret
 
+#ifndef M5_NO_SPAWN
 	.global spawn
 spawn:
 	/* Like vfork, suspend the parent until exec or exit. Start the child
@@ -48,3 +49,4 @@ spawn:
 	mv a0, t0
 	tail child_exec
 1:	ret
+#endif

@@ -111,6 +111,18 @@ chmod 0755 "${TARGET_DIR}/usr/sbin/autorun"
 chmod 0755 "${TARGET_DIR}/usr/sbin/deepsleep"
 chmod 0755 "${TARGET_DIR}/usr/sbin/boot-edit"
 chmod 0755 "${TARGET_DIR}/usr/bin/m5-config"
+# Install the native CLI after the overlay. Preserve the reference for
+# explicit rollback and comparisons, never retry a failed save in a shell.
+board="${TARGET_DIR}/usr/lib/board"
+config="${TARGET_DIR}/usr/bin/m5-config"
+for name in cli menu write; do
+	test -x "$board/m5-config-$name"
+done
+if [ ! -L "$config" ]; then
+	mv "$config" "$board/m5-config-legacy"
+fi
+test -x "$board/m5-config-legacy"
+ln -sf ../lib/board/m5-config-cli "$config"
 chmod 0644 "${TARGET_DIR}/usr/lib/micropython/deepsleep.py"
 chmod 0644 "${TARGET_DIR}/usr/lib/micropython/lpcore.py"
 # Overrides Buildroot's udhcpc script: the m3-lab copy sources its *.d
@@ -231,6 +243,7 @@ if [ -x "${FLTHDR}" ]; then
 		fi
 	done
 	for bin in usr/lib/board/network-init usr/sbin/wpa_supplicant usr/sbin/iw \
+		usr/lib/board/m5-config-menu usr/lib/board/m5-config-write \
 		usr/bin/tcpdump usr/sbin/boot-commit; do
 		if [ -f "${TARGET_DIR}/${bin}" ]; then
 			"${FLTHDR}" -s 32768 "${TARGET_DIR}/${bin}"
@@ -245,6 +258,7 @@ if [ -x "${FLTHDR}" ]; then
 	for bin in usr/lib/board/bootsyncd usr/lib/board/link-txpower usr/lib/board/c6-recover \
 		usr/lib/board/init usr/lib/board/inetd usr/lib/board/syslogd \
 		usr/lib/board/udhcpc usr/lib/board/udhcpd usr/lib/board/lease-apply \
+		usr/lib/board/m5-config-cli \
 		usr/sbin/respawn usr/sbin/console-wait usr/bin/m5sh usr/sbin/mdnsd usr/sbin/run-system \
 		usr/bin/wifi-qr usr/bin/touch-dots usr/bin/m5-key \
 		usr/bin/hci-scan usr/bin/hci-adv \

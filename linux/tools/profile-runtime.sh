@@ -3,6 +3,8 @@
 # For grouped reads, use sh /tmp/profile-runtime.sh batch [old-m5-config]
 # For the drive import helpers, use sh /tmp/profile-runtime.sh sync
 # For settings, use sh /tmp/profile-runtime.sh settings /tmp/fixture.txt
+# Set PROFILE_M5_CONFIG=/usr/lib/board/m5-config-legacy for the shell
+# baseline in batch or settings. An explicit path profiles whole sessions.
 # To measure the C parser, compile profile-network-config.c for the guest,
 # set PROFILE_NETWORK_CONFIG to the executable path and use the default mode.
 # Never invoke a service or touch the live configuration or watchdog.
@@ -45,6 +47,8 @@ trap 'exit 1' INT TERM HUP
 # reaped children. Use integer ticks and guest uptime, not host time.
 counters() {
 	read -r wall rest < /proc/uptime
+	# The leading fields align the tick counters with columns 14..17.
+	# shellcheck disable=SC2034
 	read -r pid comm state ppid pgrp session tty tpgid flt minf cminf majf cmajf usr sys cusr csys rest < /proc/$$/stat
 	cpu=$((usr + sys + cusr + csys))
 }
@@ -82,10 +86,10 @@ sample_memory() {
 # Alternate individual reads and a batch against an isolated fixture.
 # Optional argument: pre-change m5-config for the individual reads.
 if [ "${1:-}" = batch ]; then
-	tool=/usr/bin/m5-config
+	tool=${PROFILE_M5_CONFIG:-/usr/bin/m5-config}
 	original=${2:-$tool}
 	[ -x "$tool" ] && [ -x "$original" ] || exit 1
-	export M5CFG_TMP=$dir M5CFG_BOOT_MNT=$dir M5CFG_ETC_BOARD=$dir
+	export M5CFG_TMP="$dir" M5CFG_BOOT_MNT="$dir" M5CFG_ETC_BOARD="$dir"
 	printf '\357\273\277hostname=sample\r\nchannel=6\r\n# wifi_mode=sta\r\nwifi_psk=masked\r\nchannel=11\r\n' > "$dir/config.txt"
 	printf 'network={\n ssid="test net"\n mode=2\n}\n' > "$dir/wpa_supplicant.conf"
 	printf 'password=masked\n' > "$dir/credentials.txt"
@@ -93,6 +97,7 @@ if [ "${1:-}" = batch ]; then
 	separate() {
 		for key in $keys; do "$original" get "$key" || return 1; done
 	}
+	# shellcheck disable=SC2086  # Pass the fixed key list as separate arguments.
 	together() { "$tool" get $keys; }
 	printf 'sample\n6\nap\ntest net\nset\nset\n24\n' > "$dir/expected"
 	separate > "$dir/old"
@@ -175,6 +180,7 @@ EOF
 	}
 	reboot_option() { cfg_value "$dir/before" auto_reboot && [ "$CFG_VALUE" = no ]; }
 	autorun_options() {
+		# shellcheck source=/dev/null
 		. "$autorun_lib"
 		autorun_config "$dir/run"
 		[ "$AUTORUN_MODE" = sample.py ] && [ "$AUTORUN_RESTART" = 1 ]
@@ -193,48 +199,88 @@ EOF
 	exit 0
 fi
 
-# Pass a non-secret test copy of config.txt. The three menus run their
-# actual data lookups with drawing and keyboard input stubbed out.
+# Pass a non-secret test copy of config.txt. Never source a binary CLI.
 if [ "${1:-}" = settings ]; then
-	[ "$#" -eq 2 ] && [ -f "$2" ] || {
+	if [ "$#" -ne 2 ] || [ ! -f "$2" ]; then
 		echo 'usage: sh profile-runtime.sh settings FILE' >&2
 		exit 2
-	}
-	export M5CFG_TMP=$dir M5CFG_BOOT_MNT=$dir M5CFG_RUN_DIR=$dir
-	export M5CFG_ETC_BOARD=$dir M5CFG_HOME_M5=$dir M5CFG_HOME_ROOT=$dir
-	tool=/usr/bin/m5-config
-	sed -n '1,/^is_ssh()/p; /^menu_wifi()/,/^}/p; /^menu_lpcore()/,/^}/p' "$tool" > "$dir/lib"
-	sed -n '/^menu_ports()/,/^}/p' /usr/lib/board/m5-config-devices.sh >> "$dir/lib"
-	sed -n '/^boot_hash()/,/^}/p; /^file_changed()/,/^}/p' /usr/sbin/bootsyncd >> "$dir/lib"
-	sed -n '/^img_hash()/,/^}/p' /usr/lib/board/m5-config-write.sh >> "$dir/lib"
-	. "$dir/lib"
+	fi
+	export M5CFG_TMP="$dir" M5CFG_BOOT_MNT="$dir" M5CFG_RUN_DIR="$dir"
+	export M5CFG_ETC_BOARD="$dir" M5CFG_HOME_M5="$dir" M5CFG_HOME_ROOT="$dir"
+	tool=${PROFILE_M5_CONFIG:-/usr/bin/m5-config}
+	[ -x "$tool" ] || exit 1
 	cp "$2" "$dir/config.txt"
 	cp "$dir/config.txt" "$dir/config2"
 	printf 'network={\n  ssid="fixture"\n  mode=2\n}\n' > "$dir/wpa_supplicant.conf"
 	printf 'password=masked\nroot_password=masked\n' > "$dir/credentials.txt"
 	dd if=/dev/zero of="$dir/fixture" bs=1024 count=256 2>/dev/null
-	STATUS_TXT=$dir/status
-	scr_clear() { :; }
-	say() { :; }
-	item() { :; }
-	nosave_note() { :; }
-	menu_pick() { REPLY=0; }
+	# delta and hash remain the legacy shell controls, not a native save.
+	{
+		sed -n '/^boot_hash()/,/^}/p; /^file_changed()/,/^}/p' /usr/sbin/bootsyncd
+		sed -n '/^img_hash()/,/^}/p' /usr/lib/board/m5-config-write.sh
+	} > "$dir/lib"
+	# shellcheck source=/dev/null
+	. "$dir/lib"
+	if [ -z "${PROFILE_M5_CONFIG:-}" ] && [ "$(dd if="$tool" bs=2 count=1 2>/dev/null)" = '#!' ]; then
+		# Preserve historical function-only measurements on old images.
+		{
+			sed -n '1,/^is_ssh()/p; /^menu_wifi()/,/^}/p; /^menu_lpcore()/,/^}/p' "$tool"
+			sed -n '/^menu_ports()/,/^}/p' /usr/lib/board/m5-config-devices.sh
+		} > "$dir/menus"
+		# shellcheck source=/dev/null
+		. "$dir/menus"
+		# shellcheck disable=SC2034  # Used by menu_wifi in the extracted functions.
+		STATUS_TXT=$dir/status
+		scr_clear() { :; }
+		say() { :; }
+		item() { :; }
+		nosave_note() { :; }
+		menu_pick() { REPLY=0; }
+		lp() { menu_lpcore >/dev/null; }
+		ports() { menu_ports >/dev/null; }
+		wifi() { menu_wifi >/dev/null; }
+		menus="lp ports wifi"
+		sampled=""
+	else
+		# Include startup, rendering to /dev/null, navigation, and exit.
+		# Use read-only inputs and synthetic feature gates on both boards.
+		# /bin/false satisfies the executable check without driving hardware.
+		mkdir "$dir/lp_core"
+		printf '8\n3\n0\n0\n0\n' > "$dir/lp"
+		printf '6\n0\n0\n' > "$dir/ports"
+		printf '1\n0\n0\n' > "$dir/wifi"
+		visit() {
+			M5CFG_FORCE_TOUCH="" M5CFG_M5_KEY="$dir/no-panel" M5CFG_STATUS_TXT="$dir/status" \
+			M5CFG_SYS_BOARD="$dir" M5CFG_RAILS=/bin/false M5CFG_WRITER=/bin/false \
+			M5CFG_BOOT_IMG="$dir/no-image" "$tool" menu < "$dir/$1"
+		}
+		check_screen() {
+			visit "$1" > "$dir/out"
+			grep -q "$2" "$dir/out" || { echo "missing screen: $2" >&2; exit 1; }
+		}
+		check_screen lp '== LP core =='
+		check_screen ports '== Ports (expander) =='
+		check_screen wifi '== Wi-Fi =='
+		session_lp() { visit lp >/dev/null; }
+		session_ports() { visit ports >/dev/null; }
+		session_wifi() { visit wifi >/dev/null; }
+		menus="session_lp session_ports session_wifi"
+		sampled=$menus
+	fi
 	early() { "$tool" get hostname >/dev/null; }
 	absent() { "$tool" get wifi_pmf >/dev/null; }
 	list() { "$tool" list >/dev/null; }
-	lp() { menu_lpcore >/dev/null; }
-	ports() { menu_ports >/dev/null; }
-	wifi() { menu_wifi >/dev/null; }
 	delta() { ! file_changed "$dir/config.txt" "$dir/config2"; }
 	hash() { img_hash "$dir/fixture"; }
 
 	for round in 1 2 3; do
-		for task in early absent list lp ports wifi hash; do
+		for task in early absent list $menus hash; do
 			run "$task" 5
 		done
 		run delta 30
 	done
-	sample_memory 4 early absent list delta hash
+	# shellcheck disable=SC2086  # Each sampled session is a separate task.
+	sample_memory 4 early absent list delta hash $sampled
 	echo 'PASS settings'
 	exit 0
 fi
