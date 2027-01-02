@@ -8,6 +8,7 @@ base=${2:?absolute output parent required}
 [[ "$base" == /* && "$variant" =~ ^[a-z0-9,-]+$ ]] || exit 2
 out=$base/$variant
 mkdir -p "$out"
+export ES_BOARD=stamp-p4
 export NOMMU_POOL_BESTFIT=1 NOMMU_USER_RESERVE=1 NOMMU_SYSTEM_MARK=1
 export P4_KERNEL_LAB=$variant
 [[ $variant != baseline ]] || unset P4_KERNEL_LAB

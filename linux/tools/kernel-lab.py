@@ -15,6 +15,8 @@ GROUPS = [
     {'reserve': dict(NOMMU_USERSPACE_POOL='y'),
      'reservebits': dict(NOMMU_USERSPACE_POOL='y', RISCV_ISA_ZBB='y', TOOLCHAIN_HAS_ZBB='y')},
     {'exports': dict(TRIM_UNUSED_KSYMS='y')},
+    {'hrt': dict(HIGH_RES_TIMERS='y')},
+    {'pace': dict(MMC='y')},
 ]
 
 

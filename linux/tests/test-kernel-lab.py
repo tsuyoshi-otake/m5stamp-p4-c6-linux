@@ -44,3 +44,5 @@ rejects(settings, 'idle')
 del os.environ['C68_DEAF_RESET']
 rejects(runpy.run_path(str(Path(__file__).resolve().parents[1] /
                            'tools/kernel-exports.py'))['imports'], Path(work), 'nm')
+assert settings('pace,hrt')['HIGH_RES_TIMERS'] == 'y'
+assert 'HIGH_RES_TIMERS' not in settings('pace')

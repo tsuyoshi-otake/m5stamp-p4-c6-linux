@@ -1,0 +1,59 @@
+Subject: [PATCH] SDIO: instrument pacing and trial bounded credit backoff
+
+--- a/sdio/esp_sdio.c
++++ b/sdio/esp_sdio.c
+@@ -1002,6 +1002,36 @@
+ 	return 0;
+ }
+ 
++
++/* One TX thread owns these cumulative counters. Read deltas modulo 2^32.
++ * Keep the C6 SLC rearm floor even in the experiment. */
++static unsigned int lab_tx_count, lab_tx_us, lab_retry_count, lab_retry_us;
++module_param_named(tx_waits, lab_tx_count, uint, 0444);
++module_param_named(tx_us, lab_tx_us, uint, 0444);
++module_param_named(retry_waits, lab_retry_count, uint, 0444);
++module_param_named(retry_us, lab_retry_us, uint, 0444);
++static bool lab_backoff;
++module_param_named(tx_backoff, lab_backoff, bool, 0644);
++
++static void lab_wait(unsigned int retry)
++{
++	bool adjust = READ_ONCE(lab_backoff);
++	unsigned int low = retry ? (adjust && retry > 5 ? 200 : 100) : 1000;
++	unsigned int high = retry ? low * 2 : (adjust ? 1250 : 2000);
++	ktime_t start = ktime_get();
++	unsigned int elapsed;
++
++	usleep_range(low, high);
++	elapsed = ktime_us_delta(ktime_get(), start);
++	if (retry) {
++		lab_retry_us += elapsed;
++		lab_retry_count++;
++	} else {
++		lab_tx_us += elapsed;
++		lab_tx_count++;
++	}
++}
++
+ static int is_sdio_write_buffer_available(u32 buf_needed)
+ {
+ #define BUFFER_AVAILABLE        1
+@@ -1022,7 +1052,7 @@
+ 
+ 				/* Release SDIO and retry after delay*/
+ 				retry--;
+-				usleep_range(100, 200);
++				lab_wait(MAX_WRITE_RETRIES - retry);
+ 				continue;
+ 			}
+ 
+@@ -1189,7 +1219,7 @@
+ 		tx_skb = NULL;
+ 
+ 		/* Inter-packet pacing: ensure C6 SLC DMA has breathing room between packets */
+-		usleep_range(1000, 2000);
++		lab_wait(0);
+ 	}
+ 
+ 	do_exit(0);

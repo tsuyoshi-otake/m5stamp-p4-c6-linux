@@ -421,6 +421,10 @@ rm -f -- \
 EOF
 fi
 
+if [[ ",${P4_KERNEL_LAB:-}," == *,pace,* ]]; then
+	cp "$script_dir/experiments/0053-sdio-wait.patch" "$external_root/package/esp-hosted-ng/"
+fi
+
 # Experimental A/B control: omit only the bounded probe-time BOOT_POLL patch
 # from the disposable BR2_EXTERNAL copy.  The checked-in series stays intact,
 # so 0005's delayed manual esp_process_new_packet_intr() receive path and all
