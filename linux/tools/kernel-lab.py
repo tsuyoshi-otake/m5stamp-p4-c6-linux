@@ -24,6 +24,9 @@ GROUPS = [
     {'frag1': dict(SQUASHFS_EMBEDDED='y', SQUASHFS_FRAGMENT_CACHE_SIZE='1')},
     {'tiny': dict(SLUB_TINY='y'), 'standard': dict(SLUB_TINY='n')},
     {f'q{n}': dict(MMC='y') for n in (96, 128, 200)},
+    {'quietbug': dict(DEBUG_BUGVERBOSE='n')},
+    {'nomisc': dict(DEBUG_MISC='n')},
+    {'notrace': dict(FTRACE='n')},
 ]
 
 
@@ -103,7 +106,8 @@ def main():
                      (tree / 'arch/riscv/boot/Image').stat().st_size)
     if args.check:
         configure(args.config, dict(SMP='y', MMU='n', PRINTK='y', BINFMT_FLAT='y',
-                                    MODULES='y', STACKPROTECTOR_STRONG='y'), True)
+                                    MODULES='y', STACKPROTECTOR_STRONG='y', BUG='y',
+                                    FRAME_POINTER='y', PSTORE_RAM='y', ESP32P4_WDT='y'), True)
 
 
 if __name__ == '__main__':
