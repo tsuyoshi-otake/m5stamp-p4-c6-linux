@@ -59,7 +59,7 @@ valid, and after every 8 ms of calls sleeps for as long as they took.
 +obj-$(CONFIG_ESP32P4_BOOTFLASH)	+= esp32p4-bootflash.o
 --- /dev/null
 +++ b/drivers/misc/esp32p4-bootflash.c
-@@ -0,0 +1,428 @@
+@@ -0,0 +1,431 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Commit the /boot image that Linux staged in PSRAM to flash at once.
@@ -101,6 +101,7 @@ valid, and after every 8 ms of calls sleeps for as long as they took.
 +#include <linux/ktime.h>
 +#include <linux/mutex.h>
 +#include <linux/of.h>
++#include <linux/sched.h>
 +#include <linux/slab.h>
 +#include <linux/stop_machine.h>
 +#include <linux/sysfs.h>
@@ -327,6 +328,8 @@ valid, and after every 8 ms of calls sleeps for as long as they took.
 +		if (r)
 +			return r;
 +		n++;
++		/* ROM critical section has ended. Let runnable network tasks run. */
++		cond_resched();
 +	}
 +	return n;
 +}
