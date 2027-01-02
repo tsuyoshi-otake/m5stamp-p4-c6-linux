@@ -38,3 +38,7 @@ lab['check_layout'](layout, 0x780000)
 rejects(lab['check_layout'], layout, 0x780001)
 rejects(lab['check_layout'], layout.replace('ff000', 'ff001'), 1)
 rejects(lab['check_layout'], layout.replace('4800', '0000'), 1)
+
+os.environ['C68_DEAF_RESET'] = '1'
+rejects(settings, 'idle')
+del os.environ['C68_DEAF_RESET']

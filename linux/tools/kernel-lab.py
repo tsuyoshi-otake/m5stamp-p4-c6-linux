@@ -11,6 +11,7 @@ import subprocess
 GROUPS = [
     {f'log{n}': {'LOG_BUF_SHIFT': str(n)} for n in range(14, 18)},
     {'fixed': dict(PHYS_RAM_BASE_FIXED='y', PHYS_RAM_BASE='0x48000000', RELOCATABLE='n')},
+    {'idle': dict(HZ_PERIODIC='n', NO_HZ_IDLE='y', HZ_250='y')},
 ]
 
 
@@ -26,6 +27,10 @@ def settings(names):
             raise SystemExit(f'conflicting kernel experiments: {sorted(hits)}')
         for name in hits:
             result.update(group[name])
+    if 'idle' in selected and any(os.environ.get(k, '0') != '0' for k in
+                                  ('C68_DEAF_TRACE', 'C68_DEAF_RESET', 'C68_MRET_TRACE',
+                                   'C68_TIMER_OBSERVE')):
+        raise SystemExit('periodic tick diagnostics conflict with tickless idle')
     return result
 
 
