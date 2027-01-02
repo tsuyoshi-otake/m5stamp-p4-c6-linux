@@ -126,11 +126,45 @@ Every board gets its own credentials on first boot; no SSID or password is share
 
 ## Memory use and pipeline performance
 
-### v0.6.12 candidate for hardware testing
+### Current development measurements
 
-The [candidate build](https://github.com/tsuyoshi-otake/m5stamp-p4-c6-linux/actions/runs/53193743222) runs a dedicated C program for each of
+These measurements use disposable ESP32-P4 emulator guests. Each row compares
+one change with its own baseline. The tests use the process pool, so the
+idle and temporary figures cannot be added. The release workflow builds
+separate binaries for hardware testing.
+
+| Operation | Pool before → after | Timing |
+| --- | ---: | --- |
+| [Waiting for console input](linux/tests/console-init-2027-01-02.md), no WLAN | 164 → **144 KiB** | PID 1 used 0 ms CPU in 50 s |
+| [Applying a DHCP lease](linux/tests/lease-apply-2027-01-02.md) | 68 → **28 KiB** extra | Median CPU 1.289 to 0.959 ms, elapsed 1.366 to 1.042 ms |
+| [First time sync](linux/tests/ntp-sync-2027-01-02.md) on loopback | 476 → **80 KiB** extra | Median CPU 2.326 to 0.514 ms, elapsed 1,520 to 7.76 ms |
+
+PID 1 now waits for input and supervises the SSH listener. The default local
+login and scripts still use BusyBox hush. Set `M5SH_DEFAULT=1` at build time
+or create `/run/m5sh` for the next local login. `/run/m5sh-hush` overrides
+both until removed or rebooted. SSH logins and scripts keep their shell.
+The native time client is the default. `NTP_NATIVE=0` selects BusyBox ntpd.
+
+The [RV32 Zbb experiment](linux/tests/rv32-2027-01-02.md) is opt-in for
+compatible chips. [Kernel sizing](linux/tests/kernel-size-2027-01-02.md) and
+[SquashFS measurements](linux/tests/squashfs-2027-01-02.md) document
+the alternatives. The [integrated guest checks](linux/tests/integrated-2027-01-02.md)
+cover user space and [C6 initialization through SoftAP and DHCP startup](linux/tests/hosted-2027-01-02.md).
+Wi-Fi on a physical C6 remains a release gate.
+
+[Pool fragmentation](linux/tests/nommu-pool-2027-01-02.md) and
+[first-ping](linux/tools/profile-first-ping/README.md) and
+[duplex](linux/tools/profile-duplex/README.md) diagnostics cover the remaining device checks.
+Two optional developer builds target [supplicant features](linux/tests/wpa-compact-2027-01-02.md)
+and [standalone SSH programs](linux/tests/split-ssh-2027-01-02.md).
+Use `P4_PACKAGE_REUSE=1` only on repeated development builds with a fixed
+toolchain and source lock. Clean package rebuilds remain the default.
+
+### Earlier v0.6.12 candidate measurements
+
+The [earlier candidate build](https://github.com/tsuyoshi-otake/m5stamp-p4-c6-linux/actions/runs/53193743222) runs a dedicated C program for each of
 `init`, `inetd`, `syslogd`, `udhcpc` and `udhcpd`. The default IPv4 lease
-handler also runs in C. **Hardware validation is pending.** For an existing
+handler also runs in C. **These checksums apply only to that earlier run.** For an existing
 Stamp-P4 installation, use the partition ZIP inside `release-assets` and
 follow the [board checklist](docs/v0.6.12-hardware-checklist.md). The full 16 MiB image overwrites settings.
 
@@ -150,7 +184,7 @@ column uses the executables from the Actions build, with probes added to
 a disposable copy. Its toolchain and root filesystem differ. The three
 always-on services recorded zero CPU time over 50 seconds in every test.
 DHCP roles were measured separately on loopback, outside the idle window.
-BusyBox still supplies the shell, one-shot time sync and maintenance commands.
+In this earlier build BusyBox supplied the shell, one-shot time sync and maintenance commands.
 
 See the [controlled comparison](linux/tests/services-2027-01-02.md) and
 [candidate checks and SHA-256](docs/v0.6.12-hardware-checklist.md#candidate-verification).
