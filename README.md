@@ -147,7 +147,8 @@ The native time client is the default. `NTP_NATIVE=0` selects BusyBox ntpd.
 
 The [kernel experiments](linux/tests/kernel-lab.md) include optional idle, memory,
 SDIO and [RISC-V Zbb reserve scan benchmarks](linux/tests/reserve-bench.md).
-See the [kernel measurements and C6 compatibility results](linux/tests/kernel-results.md).
+See the [kernel measurements and C6 compatibility results](linux/tests/kernel-results.md)
+and the [follow-up kernel experiments](linux/tests/kernel-followup.md).
 Release defaults remain unchanged.
 
 The [RV32 Zbb experiment](linux/tests/rv32-2027-01-02.md) is opt-in for
