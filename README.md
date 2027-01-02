@@ -46,7 +46,7 @@ Boots out-of-the-box into **Wi-Fi SoftAP mode** with automatic DHCP, Dropbear SS
   - Early CRNG entropy initialization via `seedrng` on OverlayFS, preventing `getrandom()` system call stalls.
   - SDIO DW-MMC host controller driver enhancements with software DTO and buffer pacing (`0032`, `0033`, `0060`, `0061`).
   - NOMMU system-call pointers (`0071`): a pointer that is not in PSRAM or the memory-mapped root filesystem now fails with `EFAULT`. Before, the kernel read it itself; `vi` with no file name passes a NULL path and froze the board until the watchdog reset it.
-  - NOMMU user memory: programs load into a 10 MB reserved pool in two regions (6 MB + 4 MB, `0070`) instead of the fragmented page allocator, so SSH logins, `S40network restart` and console commands no longer routinely fail with `nommu: Allocation of length … failed` under normal load (#23). Since v0.4.2 the pool keeps a reserve for the system (`0089`–`0091`, #51): the allocator takes the smallest block that fits (best-fit), and a program started from an SSH login or the console is refused when it would leave less than 1.2 MB contiguous or 2 MiB in total free in the pool (it then falls back to the page allocator and may fail alone, `user_denied` in `nommu_pool`). Network scripts, `bootsync` and the watchdog run through `run-system`, which marks them as system work, so a `config.txt` save or `S40network restart` started by a user no longer starves `wpa_supplicant` (1.85 MB contiguous). In the 5-restart tests on STA the system side had no real out-of-memory failure (11 before the fix, 0 after), at the cost of fewer concurrent user sessions at the edge; an unlucky user program can still fail with that message, and running it again works (#40/#49). `nommu_pool` also reports `user_denied`, `system_alloc_fail`, `user_reserve_contig` and `user_reserve_total`. `/sys/kernel/board/nommu_pool` (`0076`) reports the pool's `total`, `used`, `largest_free`, `alloc_fail` and `fallback` so exhaustion is visible without aggregating `/proc/*/maps`; the same fields appear in `sysinfo` and `status.txt`. To keep reload-time peaks low, `config.txt` saves now apply only the keys that changed (boot-only keys no longer restart Wi-Fi), applies are serialised, the udhcpc hook chain runs in one shell, and wait loops use a FIFO `read -t` instead of forking `sleep` (#39/#40). Each BusyBox process still takes about 500 KB, because bFLT programs do not share their text. The m3-lab image runs `init`, `inetd`, `syslogd` and `udhcpd` from separate single-applet BusyBox binaries. [Guest tests](linux/tests/daemons-2027-01-02.md) measured 144 KiB less pool use across the three idle services compared with the [four-applet build](linux/tests/busybox-daemons-2026-10-16.md) rebuilt with the same compiler. `MemAvailable` does not change, because it does not count the pool.
+  - NOMMU user memory: programs load into a 10 MB reserved pool in two regions (6 MB + 4 MB, `0070`) instead of the fragmented page allocator, so SSH logins, `S40network restart` and console commands no longer routinely fail with `nommu: Allocation of length … failed` under normal load (#23). Since v0.4.2 the pool keeps a reserve for the system (`0089`–`0091`, #51): the allocator takes the smallest block that fits (best-fit), and a program started from an SSH login or the console is refused when it would leave less than 1.2 MB contiguous or 2 MiB in total free in the pool (it then falls back to the page allocator and may fail alone, `user_denied` in `nommu_pool`). Network scripts, `bootsync` and the watchdog run through `run-system`, which marks them as system work, so a `config.txt` save or `S40network restart` started by a user no longer starves `wpa_supplicant` (1.85 MB contiguous). In the 5-restart tests on STA the system side had no real out-of-memory failure (11 before the fix, 0 after), at the cost of fewer concurrent user sessions at the edge; an unlucky user program can still fail with that message, and running it again works (#40/#49). `nommu_pool` also reports `user_denied`, `system_alloc_fail`, `user_reserve_contig` and `user_reserve_total`. `/sys/kernel/board/nommu_pool` (`0076`) reports the pool's `total`, `used`, `largest_free`, `alloc_fail` and `fallback` so exhaustion is visible without aggregating `/proc/*/maps`; the same fields appear in `sysinfo` and `status.txt`. To keep reload-time peaks low, `config.txt` saves now apply only the keys that changed (boot-only keys no longer restart Wi-Fi), applies are serialised, the standard IPv4 lease handler runs in C, and wait loops use a FIFO `read -t` instead of forking `sleep` (#39/#40). Each BusyBox process still takes about 500 KB, because bFLT programs do not share their text. Earlier m3-lab images used separate single-applet BusyBox binaries for `init`, `inetd`, `syslogd` and `udhcpd`. The current development build uses dedicated C programs for those four services and `udhcpc`. [Guest tests](linux/tests/daemons-2027-01-02.md) measured 144 KiB less pool use across the three idle services compared with the [four-applet build](linux/tests/busybox-daemons-2026-10-16.md) rebuilt with the same compiler. `MemAvailable` does not change, because it does not count the pool.
 
 ---
 
@@ -160,34 +160,39 @@ and [standalone SSH programs](linux/tests/split-ssh-2027-01-02.md).
 Use `P4_PACKAGE_REUSE=1` only on repeated development builds with a fixed
 toolchain and source lock. Clean package rebuilds remain the default.
 
-### Earlier v0.6.12 candidate measurements
+### v0.6.12 hardware test build
 
-The [earlier candidate build](https://github.com/tsuyoshi-otake/m5stamp-p4-c6-linux/actions/runs/53193743222) runs a dedicated C program for each of
-`init`, `inetd`, `syslogd`, `udhcpc` and `udhcpd`. The default IPv4 lease
-handler also runs in C. **These checksums apply only to that earlier run.** For an existing
-Stamp-P4 installation, use the partition ZIP inside `release-assets` and
-follow the [board checklist](docs/v0.6.12-hardware-checklist.md). The full 16 MiB image overwrites settings.
+[Build 53261857370](https://github.com/tsuyoshi-otake/m5stamp-p4-c6-linux/actions/runs/53261857370) contains [release-assets](https://github.com/tsuyoshi-otake/m5stamp-p4-c6-linux/actions/runs/53261857370/artifacts/18452786072) for
+[commit 95657e14](https://github.com/tsuyoshi-otake/m5stamp-p4-c6-linux/commit/95657e14f8af0b9babdebccc972c8b29b3d80826).
+**Hardware validation is pending.** Use the [hardware checklist](docs/v0.6.12-hardware-checklist.md)
+and verify the checksums before testing. For an existing installation, use
+the partition ZIP and preserve the boot configuration. The full 16 MiB
+image overwrites settings.
 
-| ESP32-P4 emulator | BusyBox comparison | Native C comparison | v0.6.12 candidate |
-| --- | ---: | ---: | ---: |
-| Idle process pool, consoles waiting, no `wlan0` | 528 KiB | 176 KiB | **184 KiB** |
-| `init` + `inetd` + `syslogd`, included above | 428 KiB | 76 KiB | **84 KiB** |
-| Station DHCP client, bound | 192 KiB | 32 KiB | **32 KiB** |
-| SoftAP DHCP server, listening | 168 KiB | 28 KiB | **32 KiB** |
-| Applying an IPv4 lease, sampled extra memory | 984 KiB | 132 KiB | **152 KiB** |
-| Applying an IPv4 lease, median CPU time | 26.996 ms | 1.727 ms | **1.806 ms** |
+The five services `init`, `inetd`, `syslogd`, `udhcpc` and `udhcpd` use dedicated
+C programs. See the [C6 idle measurements](docs/benchmarks/2027-01-02-hosted/README.md)
+and [BusyBox comparison](linux/tests/services-2027-01-02.md). For default
+IPv4 leases the client calls a small native handler. Custom hooks still
+use the configured script.
 
-The first two columns compare the same test environment with the
-[C network startup](linux/tests/network-native-2027-01-02.md). Replacing
-the separate BusyBox services saved **352 KiB** at idle. The candidate
-column uses the executables from the Actions build, with probes added to
-a disposable copy. Its toolchain and root filesystem differ. The three
-always-on services recorded zero CPU time over 50 seconds in every test.
-DHCP roles were measured separately on loopback, outside the idle window.
-In this earlier build BusyBox supplied the shell, one-shot time sync and maintenance commands.
+The following measurements used copies of the two Actions images with
+the shipped programs and test probes. Each idle result covers one accepted
+50-second window in the emulator. CPU time sums the resident tasks.
+The whole system and the C6 are outside that sum.
 
-See the [controlled comparison](linux/tests/services-2027-01-02.md) and
-[candidate checks and SHA-256](docs/v0.6.12-hardware-checklist.md#candidate-verification).
+| Workload | Pool before → after | Task CPU before → after |
+| --- | ---: | ---: |
+| No WLAN | 184 → **152 KiB** | 4.306 → **0.667 ms** |
+| SoftAP with C6 | 2,104 → **2,092 KiB** | 12.448 → **5.672 ms** |
+| Applying a lease, loopback | 144 → **68 KiB** extra | 1.744 → **1.270 ms** |
+
+The compressed root filesystem grew by 276 KiB. The paired startup test
+recorded one unexpected command response and no timeout. Physical Wi-Fi,
+USB, real client leases and long-running stability remain to be checked.
+Two instrumented boots missed the first DHCP readiness check. Both had a listening socket later.
+
+The [earlier measurements for build 53193743222](docs/v0.6.12-build-53193743222.md)
+apply only to its original binaries. Do not mix results from the two runs.
 
 ### v0.6.11 on hardware
 
