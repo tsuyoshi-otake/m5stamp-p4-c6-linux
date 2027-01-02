@@ -2744,6 +2744,9 @@ for pkg_dir in "$external_root"/package/*/; do
 	pkg_name=$(basename -- "$pkg_dir")
 	[[ -f "${pkg_dir}/${pkg_name}.mk" ]] || continue
 	pkg_sum=$(cd "$pkg_dir" && find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)
+	if [[ "$pkg_name" == bootsyncd ]]; then
+		pkg_sum=$(printf "%s\n" "$pkg_sum" "NTP_NATIVE=${NTP_NATIVE:-1}" "BOOTSYNC_ZBB=${BOOTSYNC_ZBB:-0}" | sha256sum | cut -d" " -f1)
+	fi
 	pkg_stamp="${br_output}/.pkg-${pkg_name}.sha256"
 	if [[ "$(cat "$pkg_stamp" 2>/dev/null)" != "$pkg_sum" ]]; then
 		make "${make_args[@]}" "${pkg_name}-dirclean"
