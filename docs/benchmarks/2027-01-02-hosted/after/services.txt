@@ -1,0 +1,71 @@
+IDLE start 85 warmup 65 seconds 50 wait fifo
+IDLE before process 1 (init) 32768
+IDLE before sched 1 (init) 173.037116 654
+IDLE before process 50 (syslogd) 28672
+IDLE before sched 50 (syslogd) 0.640812 5
+IDLE before process 85 (probe) 561152
+IDLE before process 86 (bootsyncd) 40960
+IDLE before sched 86 (bootsyncd) 57.992314 46
+IDLE before process 88 (mdnsd) 24576
+IDLE before sched 88 (mdnsd) 2.606750 4
+IDLE before process 89 (inetd) 28672
+IDLE before sched 89 (inetd) 0.801999 3
+IDLE before pool total 10485760
+IDLE before pool largest_free 5476352
+IDLE before pool alloc_fail 0
+IDLE before pool fallback 0
+IDLE before pool user_denied 0
+IDLE before pool system_alloc_fail 0
+IDLE before pool used 716800
+IDLE before probe_vsize 561152
+IDLE before used_without_probe 155648
+IDLE before vsize_without_probe 155648
+IDLE before MemAvailable 7636 kB
+IDLE before wlan0 absent
+IDLE before uptime 98.10 193.60
+IDLE before cpu 81 0 177 19360 0 0 0 0 0 0
+IDLE before cpu0 72 0 132 9604 0 0 0 0 0 0
+IDLE before cpu1 8 0 45 9755 0 0 0 0 0 0
+IDLE before ctxt 9757
+IDLE before processes 103
+IDLE after uptime 148.10 293.61
+IDLE after cpu 81 0 178 29361 0 0 0 0 0 0
+IDLE after cpu0 72 0 132 14605 0 0 0 0 0 0
+IDLE after cpu1 8 0 45 14756 0 0 0 0 0 0
+IDLE after ctxt 9925
+IDLE after processes 103
+IDLE after process 1 (init) 32768
+IDLE after sched 1 (init) 173.037116 654
+IDLE after process 50 (syslogd) 28672
+IDLE after sched 50 (syslogd) 0.640812 5
+IDLE after process 85 (probe) 561152
+IDLE after process 86 (bootsyncd) 40960
+IDLE after sched 86 (bootsyncd) 58.659190 52
+IDLE after process 88 (mdnsd) 24576
+IDLE after sched 88 (mdnsd) 2.606750 4
+IDLE after process 89 (inetd) 28672
+IDLE after sched 89 (inetd) 0.801999 3
+IDLE after pool total 10485760
+IDLE after pool largest_free 5476352
+IDLE after pool alloc_fail 0
+IDLE after pool fallback 0
+IDLE after pool user_denied 0
+IDLE after pool system_alloc_fail 0
+IDLE after pool used 716800
+IDLE after probe_vsize 561152
+IDLE after used_without_probe 155648
+IDLE after vsize_without_probe 155648
+IDLE after MemAvailable 7636 kB
+IDLE after wlan0 absent
+IDLE_SAMPLE_COMPLETE
+SVC logs OK
+SVC log0 50 0.764936 8
+SVC log1 50 12.053562 85
+SVC rotated 210
+SVC net0 89 0.801999 3
+SVC net1 89 1.438374 15
+SVC ssh OK
+SVC init0 1 173.397116 659
+SVC init1 1 173.648366 663
+SVC respawn OK
+SVC_COMPLETE

@@ -1,0 +1,69 @@
+INPUT stamp 7e2555f6cb129567d6956408b00bddf0627b48350a8154fc843a82c3d160b638
+IDLE start 219 warmup 65 seconds 50 wait fifo
+IDLE before process 1 (init) 28672
+IDLE before sched 1 (init) 171.766508 654
+IDLE before process 214 (respawn) 20480
+IDLE before sched 214 (respawn) 0.613313 2
+IDLE before process 215 (inetd) 28672
+IDLE before sched 215 (inetd) 2.115686 4
+IDLE before process 219 (probe) 561152
+IDLE before process 220 (console-wait) 20480
+IDLE before sched 220 (console-wait) 2.117062 3
+IDLE before process 221 (bootsyncd) 36864
+IDLE before sched 221 (bootsyncd) 60.124363 92
+IDLE before process 223 (mdnsd) 24576
+IDLE before sched 223 (mdnsd) 2.119562 3
+IDLE before process 61 (syslogd) 28672
+IDLE before sched 61 (syslogd) 0.605750 5
+IDLE before pool total 10485760
+IDLE before pool largest_free 4788224
+IDLE before pool alloc_fail 0
+IDLE before pool fallback 0
+IDLE before pool user_denied 0
+IDLE before pool system_alloc_fail 0
+IDLE before pool used 749568
+IDLE before probe_vsize 561152
+IDLE before used_without_probe 188416
+IDLE before vsize_without_probe 188416
+IDLE before MemAvailable 7508 kB
+IDLE before wlan0 absent
+IDLE before uptime 98.41 193.86
+IDLE before cpu 97 0 198 19386 0 0 0 0 0 0
+IDLE before cpu0 50 0 61 9730 0 0 0 0 0 0
+IDLE before cpu1 46 0 137 9656 0 0 0 0 0 0
+IDLE before ctxt 11256
+IDLE before processes 237
+IDLE after uptime 148.42 293.87
+IDLE after cpu 97 0 198 29387 0 0 0 0 0 0
+IDLE after cpu0 50 0 61 14730 0 0 0 0 0 0
+IDLE after cpu1 46 0 137 14657 0 0 0 0 0 0
+IDLE after ctxt 11692
+IDLE after processes 237
+IDLE after process 1 (init) 28672
+IDLE after sched 1 (init) 171.766508 654
+IDLE after process 214 (respawn) 20480
+IDLE after sched 214 (respawn) 0.613313 2
+IDLE after process 215 (inetd) 28672
+IDLE after sched 215 (inetd) 2.115686 4
+IDLE after process 219 (probe) 561152
+IDLE after process 220 (console-wait) 20480
+IDLE after sched 220 (console-wait) 2.117062 3
+IDLE after process 221 (bootsyncd) 36864
+IDLE after sched 221 (bootsyncd) 64.429925 142
+IDLE after process 223 (mdnsd) 24576
+IDLE after sched 223 (mdnsd) 2.119562 3
+IDLE after process 61 (syslogd) 28672
+IDLE after sched 61 (syslogd) 0.605750 5
+IDLE after pool total 10485760
+IDLE after pool largest_free 4788224
+IDLE after pool alloc_fail 0
+IDLE after pool fallback 0
+IDLE after pool user_denied 0
+IDLE after pool system_alloc_fail 0
+IDLE after pool used 749568
+IDLE after probe_vsize 561152
+IDLE after used_without_probe 188416
+IDLE after vsize_without_probe 188416
+IDLE after MemAvailable 7500 kB
+IDLE after wlan0 absent
+IDLE_SAMPLE_COMPLETE
