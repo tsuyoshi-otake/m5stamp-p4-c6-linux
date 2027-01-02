@@ -13,6 +13,7 @@ GROUPS = [
     {'fixed': dict(PHYS_RAM_BASE_FIXED='y', PHYS_RAM_BASE='0x48000000', RELOCATABLE='n')},
     {'idle': dict(HZ_PERIODIC='n', NO_HZ_IDLE='y', HZ_250='y')},
     {'reserve': dict(NOMMU_USERSPACE_POOL='y')},
+    {'exports': dict(TRIM_UNUSED_KSYMS='y')},
 ]
 
 
@@ -71,6 +72,11 @@ def main():
     parser.add_argument('--check', action='store_true')
     args = parser.parse_args()
     opts = settings(args.experiments)
+    if 'TRIM_UNUSED_KSYMS' in opts:
+        keep = os.environ.get('P4_KEEP_SYMBOLS', '')
+        if not Path(keep).is_file() or not re.fullmatch(r'/[a-zA-Z0-9_./-]+', keep):
+            raise SystemExit('build baseline first and supply an absolute keep list')
+        opts['UNUSED_KSYMS_WHITELIST'] = f'"{keep}"'
     configure(args.config, opts, args.check)
     if args.check and 'fixed' in args.experiments.split(','):
         tree = args.config.parent

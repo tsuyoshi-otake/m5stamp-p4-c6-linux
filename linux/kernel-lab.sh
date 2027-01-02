@@ -11,4 +11,13 @@ mkdir -p "$out"
 export NOMMU_POOL_BESTFIT=1 NOMMU_USER_RESERVE=1 NOMMU_SYSTEM_MARK=1
 export P4_KERNEL_LAB=$variant
 [[ $variant != baseline ]] || unset P4_KERNEL_LAB
+if [[ ",$variant," == *,exports,* ]]; then
+	nm=$base/baseline/buildroot/host/bin/riscv32-buildroot-linux-uclibc-nm
+	keep=$(python3 tools/kernel-exports.py "$base/baseline/buildroot/target/lib/modules" "$out" --nm "$nm")
+	export P4_KEEP_SYMBOLS=$keep
+fi
 bash build-c68.sh --vendor "$out" --profile m3-lab
+if [[ ",$variant," == *,exports,* ]]; then
+	python3 tools/kernel-exports.py "$out/buildroot/target/lib/modules" "$keep" --nm "$nm" \
+		--verify "$out/buildroot/build/linux-custom/Module.symvers"
+fi
