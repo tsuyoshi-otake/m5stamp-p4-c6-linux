@@ -1,0 +1,124 @@
+Subject: [PATCH] NOMMU: stop as soon as the user reserve is proven
+
+--- a/mm/nommu_userspace_pool.c
++++ b/mm/nommu_userspace_pool.c
+@@ -142,74 +142,57 @@
+ 	return false;
+ }
+ 
+-/*
+- * One snapshot of the pool: total free bytes and the two largest free
+- * runs over all chunks.  Same bitmap walk as nommu_pool_show, plus a
+- * runner-up so nommu_reserve_ok can tell whether carving a request
+- * out of the largest run still leaves a reserve-sized block elsewhere.
+- */
+-static void nommu_pool_free_runs(unsigned long *availp,
+-				 unsigned long *firstp, unsigned long *secondp)
+-{
++/* One chunk at a time. Only the qualifying-run flag crosses chunks. */
++static bool reserve_chunk(const unsigned long *bits, unsigned long nbits,
++			  unsigned int order, unsigned long need,
++			  unsigned long size, bool *seen)
++{
++	unsigned long start = 0, end, bytes;
++
++	while (start < nbits) {
++		start = find_next_zero_bit(bits, nbits, start);
++		if (start >= nbits)
++			break;
++		end = find_next_bit(bits, nbits, start);
++		bytes = (end - start) << order;
++		if (bytes >= need) {
++			if (*seen || bytes - need >= size)
++				return true;
++			*seen = true;
++		}
++		/* The boundary bit was occupied, including a concurrent claim. */
++		start = end + 1;
++	}
++	return false;
++}
++
++/* The existing reserve is a heuristic snapshot, not an allocation lock.
++ * Never cache positive decisions across requests or sysfs writes.
++ */
++static bool nommu_reserve_ok(size_t size)
++{
++	unsigned long need = READ_ONCE(user_reserve_contig);
++	unsigned long total = READ_ONCE(user_reserve_total);
++	unsigned long avail = gen_pool_avail(user_pool);
++	unsigned int order = user_pool->min_alloc_order;
+ 	struct gen_pool_chunk *chunk;
+-	unsigned long avail = 0, first = 0, second = 0;
+-	unsigned long order = user_pool->min_alloc_order;
+-	unsigned long nbits, s, e;
+-
++	bool ok = false, seen = false;
++
++	if (avail < total || avail - total < size)
++		return false;
++	if (!need)
++		return true;
+ 	rcu_read_lock();
+ 	list_for_each_entry_rcu(chunk, &user_pool->chunks, next_chunk) {
+-		avail += atomic_long_read(&chunk->avail);
+-		nbits = (chunk->end_addr - chunk->start_addr + 1) >> order;
+-		s = 0;
+-		while (s < nbits) {
+-			s = find_next_zero_bit(chunk->bits, nbits, s);
+-			if (s >= nbits)
+-				break;
+-			e = find_next_bit(chunk->bits, nbits, s);
+-			if (e - s > first) {
+-				second = first;
+-				first = e - s;
+-			} else if (e - s > second) {
+-				second = e - s;
+-			}
+-			s = e;
++		unsigned long nbits = (chunk->end_addr - chunk->start_addr + 1) >> order;
++
++		if (reserve_chunk(chunk->bits, nbits, order, need, size, &seen)) {
++			ok = true;
++			break;
+ 		}
+ 	}
+ 	rcu_read_unlock();
+-
+-	*availp = avail;
+-	*firstp = first << order;
+-	*secondp = second << order;
+-}
+-
+-/*
+- * The #51 reserve gate, applied to "user" allocations only.  A user
+- * alloc may proceed only when it leaves the system reserve behind:
+- *
+- *  - total free afterwards >= user_reserve_total, and
+- *  - one contiguous free block of >= user_reserve_contig survives.
+- *
+- * gen_pool satisfies a request out of a single free run, so the block
+- * that survives is either a run the alloc never touched (a second run
+- * already >= reserve_contig) or the remainder of the run it used
+- * (largest run >= reserve_contig + size).  The snapshot runs outside
+- * the pool lock, so a concurrent alloc can move the watermarks
+- * slightly; the reserve is a heuristic gate, not an accounting
+- * invariant.
+- */
+-static bool nommu_reserve_ok(size_t size)
+-{
+-	unsigned long avail, first, second;
+-	unsigned long rcontig = READ_ONCE(user_reserve_contig);
+-	unsigned long rtotal = READ_ONCE(user_reserve_total);
+-
+-	nommu_pool_free_runs(&avail, &first, &second);
+-
+-	/* avail - size >= rtotal, written wrap-free */
+-	if (avail < rtotal || avail - rtotal < size)
+-		return false;
+-	return second >= rcontig ||
+-		(first >= rcontig && first - rcontig >= size);
++	return ok;
+ }
+ 
+ void *nommu_userspace_pool_alloc(size_t size, bool *nofallback)
