@@ -66,7 +66,9 @@ P4 ~ # """ + "\n"
         dhcp = "P4 M3-lab: udhcpd ready on wlan0 (192.168.4.1)\n"
         self.assertFalse(strict(dhcp + ap))
         for failure in ("Command[0x19] timed out", "Command[0xA] timed out",
-                        "read_packet: Failed to read data - -22", "RX counter unstable"):
+                        "read_packet: Failed to read data - -22", "RX counter unstable",
+                        "CMD53 read/write error", "Failed to read data",
+                        "\nBRIDGE ERROR failure: an SDIO CMD53"):
             self.assertTrue(strict(dhcp + ap + "P4 " + failure))
         self.assertFalse(strict(dhcp + ap + "BRIDGE length=256 nonzero=0"))
         self.assertTrue(strict(ap))
