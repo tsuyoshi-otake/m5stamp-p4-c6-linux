@@ -159,7 +159,7 @@ def exercise(root):
     put("sys/kernel/board/lp_core/memory")
     wake = put("sys/kernel/board/wake_info", b"wake_reason=timer\nbutton=0\n")
     deep = put("sys/kernel/board/deep_sleep")
-    put("sys/kernel/board/sleep_memory")
+    memory = put("sys/kernel/board/sleep_memory")
     out = check("programs")
     assert "ES_AUTORUN STAGED" in out and "ES_WAKE: deepsleep=no" in out
     assert control.read_bytes() == b"start mode=sleep period_ms=8000\n"
@@ -180,6 +180,44 @@ def exercise(root):
     config.write_bytes(b"lp_program=counter bin\nlp_period=500000000h\n")
     assert "ES_LP FAIL" in check("programs")
     shutil.rmtree(stage)
+    # Match the initial 0600 kernel modes, including when LP hardware is
+    # absent. These are plain files in the temporary tree, never host sysfs.
+    put("boot/lp.bin", b"default")
+    for text, command, image in [
+        ("\ufeff lp_core\t= off \r\nlp_core=always", "stop", b""),
+        ("\ufeff\tlp_period = 08s \r\nlp_period=1s", "start mode=always period_ms=8000", b"default"),
+        ("\ufefflp_program=counter bin", "start mode=always period_ms=1000", b"\0abc"),
+        ("#lp_core=off\n\ufefflp_core=off\nlp_core=sleep", "start mode=sleep period_ms=1000", b"default"),
+    ]:
+        config.write_bytes(text.encode())
+        control.write_bytes(b"")
+        program.write_bytes(b"")
+        check("programs")
+        assert control.read_bytes() == command.encode() + b"\n"
+        assert program.read_bytes() == image
+        shutil.rmtree(stage)
+    control.unlink()
+    for text, permissions in [
+        ("\ufeff\tdeepsleep = no \r\n", 0o600),
+        ("\ufeffdeepsleep=yes\r\ndeepsleep=no", 0o660),
+        ("\ufeffdeepsleep=no\r\ndeepsleep=yes", 0o600),
+        ("\ufeffdeepsleep=nope\ndeepsleep=yes", 0o600),
+        ("#deepsleep=no\n\ufeffdeepsleep=no\ndeepsleep_x=no", 0o660),
+        ("deepsleep=\ndeepsleep=yes", 0o600),
+        (None, 0o660),
+    ]:
+        if text is None:
+            config.unlink()
+        else:
+            config.write_bytes(text.encode())
+        for attr in (deep, memory):
+            attr.chmod(0o600)
+        out = check("programs")
+        if text and "nope" in text:
+            assert "invalid deepsleep=nope" in out
+        for attr in (deep, memory):
+            assert attr.stat().st_mode & 0o777 == permissions, (text, attr)
+        shutil.rmtree(stage)
     (root / "boot/lib/link").symlink_to("missing")
     assert "ES_AUTORUN FAIL" in check("programs") and not stage.exists()
 
