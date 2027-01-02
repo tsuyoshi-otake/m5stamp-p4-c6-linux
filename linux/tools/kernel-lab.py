@@ -9,6 +9,7 @@ import subprocess
 
 # A group may have only one active setting.
 GROUPS = [
+    {'zba': dict(RISCV_ISA_ZBA='y', TOOLCHAIN_HAS_ZBA='y', RISCV_ALTERNATIVE='y')},
     {'irqcost': dict(PROC_FS='y')},
     {'smallfirst': dict(NOMMU_USERSPACE_POOL='y')},
     {'rxpair': dict(MMC='y')},
@@ -38,6 +39,8 @@ GROUPS = [
 
 def settings(names):
     selected = names.split(',')
+    if 'zba' in selected and 'reservebits' not in selected:
+        raise SystemExit('zba requires reservebits')
     known = {key for group in GROUPS for key in group}
     if set(selected) - known or len(set(selected)) != len(selected):
         raise SystemExit(f'unknown or repeated kernel experiment: {names}')

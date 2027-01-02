@@ -22,7 +22,7 @@ with tempfile.TemporaryDirectory() as work:
     for group in lab['GROUPS']:
         for variant in group:
             path.write_text('CONFIG_SMP=y\nCONFIG_LOG_BUF_SHIFT=17\n')
-            opts = settings(variant)
+            opts = settings({'rows': 'bands,rows', 'zba': 'reservebits,zba'}.get(variant, variant))
             configure(path, opts)
             expected = path.read_bytes()
             configure(path, opts)
@@ -49,6 +49,7 @@ assert 'HIGH_RES_TIMERS' not in settings('pace')
 assert len(settings('novector,novendor')) == 5
 assert settings('direct,frag1')['SQUASHFS_FRAGMENT_CACHE_SIZE'] == '1'
 rejects(settings, 'tiny,standard')
+rejects(settings, 'zba')
 rejects(settings, 'q128,q96')
 assert len(settings('quietbug,nomisc,notrace')) == 3
 

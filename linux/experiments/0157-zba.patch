@@ -1,0 +1,58 @@
+--- a/mm/nommu_userspace_pool.c
++++ b/mm/nommu_userspace_pool.c
+@@ -148,17 +148,37 @@
+  * Only its zero prefix and suffix matter. RISC-V __ffs/__fls select
+  * ctz/clz through Linux's Zbb alternatives, with a generic fallback.
+  */
++#include <asm/cpufeature.h>
++
++/* Compute the exclusive end once per chunk. Only the RV32 Zba path
++ * contains sh2add. The binary still boots on baseline RV32IMAC. */
++static __always_inline const unsigned long *reserve_end(const unsigned long *base,
++						       unsigned long words)
++{
++	const unsigned long *end;
++
++	if (IS_ENABLED(CONFIG_32BIT) && riscv_has_extension_likely(RISCV_ISA_EXT_ZBA)) {
++		asm (".option push\n.option arch,+zba\n"
++		     "sh2add %0,%1,%2\n.option pop"
++		     : "=r"(end) : "r"(words), "r"(base));
++		return end;
++	}
++	return base + words;
++}
++
+ static bool reserve_edges(const unsigned long *bits, unsigned long nbits,
+ 			  unsigned int order, unsigned long need,
+ 			  unsigned long size, bool *seen)
+ {
+ 	unsigned long run = 0, used, bytes;
+-
+-	while (nbits) {
++	const unsigned long *end = reserve_end(bits, BITS_TO_LONGS(nbits));
++	unsigned int tail = nbits % BITS_PER_LONG;
++
++	while (bits != end) {
+ 		used = READ_ONCE(*bits);
+ 		bits++;
+-		if (nbits < BITS_PER_LONG)
+-			used |= ~0UL << nbits;
++		if (tail && bits == end)
++			used |= ~0UL << tail;
+ 		if (!used) {
+ 			run += BITS_PER_LONG;
+ 		} else {
+@@ -173,12 +193,11 @@
+ 		}
+ 		if (used)
+ 			run = BITS_PER_LONG - 1 - __fls(used);
+-		if (nbits <= BITS_PER_LONG) {
++		if (bits == end) {
+ 			if (!used && bytes >= need)
+ 				*seen = true;
+ 			break;
+ 		}
+-		nbits -= BITS_PER_LONG;
+ 	}
+ 	return false;
+ }

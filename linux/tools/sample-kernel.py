@@ -70,8 +70,8 @@ def summarize(rows, duration):
 
 def run(args, wd):
     raw = repack(args.image, wd, args.warm, args.duration)
-    if args.emulator_zbb or args.timer_control:
-        raw = p4.emulator_dtb(raw, args.dtc, args.timer_control)
+    if args.emulator_zbb or args.emulator_zba or args.timer_control:
+        raw = p4.emulator_dtb(raw, args.dtc, args.timer_control, zba=args.emulator_zba)
     print('INPUT', hashlib.sha256(args.image.read_bytes()).hexdigest())
     print('PROBE', hashlib.sha256(raw).hexdigest(), flush=True)
     p4.unpack(p4.asset('emu', args.cache), 'esp-emu-1.7.0-x86_64-unknown-linux-gnu/esp-emu', wd / 'esp-emu')
@@ -109,7 +109,9 @@ def run(args, wd):
     if status or panic or not complete:
         raise ValueError(f'incomplete guest, exit {status}, panic {panic}, end marker {complete}')
     summarize(rows, args.duration)
-    if args.emulator_zbb and rows['after'].get('zbb') != [2]:
+    if args.emulator_zba and rows['after'].get('zba') != [2]:
+        raise ValueError('Zba not recognized on both emulated CPUs')
+    if (args.emulator_zbb or args.emulator_zba) and rows['after'].get('zbb') != [2]:
         raise ValueError('Zbb not recognized on both emulated CPUs')
 
 
@@ -124,6 +126,7 @@ if __name__ == '__main__':
                      help='disable high resolution timers or also restore periodic ticks')
     dtb.add_argument('--emulator-zbb', action='store_true',
                      help='advertise Zbb on both emulated harts in RAM only')
+    dtb.add_argument('--emulator-zba', action='store_true', help='trial Zba and Zbb together')
     ap.add_argument('--dtc', default='dtc')
     args = ap.parse_args()
     if args.warm < 0 or args.duration < 1:

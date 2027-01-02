@@ -56,16 +56,20 @@ K $1 ${key%:} $val" ;;
 K $1 $key $val" ;;
 		esac
 	done < /sys/kernel/board/nommu_pool
-	zbb=0
+	zbb=0 zba=0
 	while read -r key colon value; do
 		case "$key $colon ${value}_" in
 			"isa : "*_zbb_*) zbb=$((zbb+1)) ;;
+		esac
+		case "$key $colon ${value}_" in
+			"isa : "*_zba_*) zba=$((zba+1)) ;;
 		esac
 	done < /proc/cpuinfo
 	wlan=0
 	[ ! -d /sys/class/net/wlan0 ] || wlan=1
 	sample="$sample
 K $1 zbb $zbb
+K $1 zba $zba
 K $1 wlan $wlan
 K $1 fifo $method"
 	for key in tx_waits tx_us retry_waits retry_us queue_bytes queue_depth queue_peak_bytes queue_peak_depth; do

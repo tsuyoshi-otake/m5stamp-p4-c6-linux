@@ -294,7 +294,7 @@ def prepare_wasm(wd, args):
         shutil.copyfile(args.c6_elf, wd/"c6.elf")
 
 
-def emulator_dtb(raw, dtc, timers=None):
+def emulator_dtb(raw, dtc, timers=None, *, zba=False):
     """Stage either an ISA trial or a timer control in the transient input."""
     start = 0xf10000
     size = int.from_bytes(raw[start+4:start+8], 'big')
@@ -314,7 +314,8 @@ def emulator_dtb(raw, dtc, timers=None):
             raise ValueError('missing or conflicting timer boot arguments')
     else:
         old = b'riscv,isa = "rv32imafc";'
-        new = b'riscv,isa = "rv32imafc_zbb";'
+        new = (b'riscv,isa = "rv32imafc_zba_zbb";' if zba else
+               b'riscv,isa = "rv32imafc_zbb";')
         if (source.count(old) != 2 or b'riscv,isa-extensions' in source or
                 any(source.count(cpu) != 1 for cpu in (b'cpu@0 {', b'cpu@1 {'))):
             raise ValueError('unexpected CPU declarations')

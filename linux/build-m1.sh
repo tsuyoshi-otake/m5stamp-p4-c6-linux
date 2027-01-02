@@ -1525,6 +1525,9 @@ fi
 if [[ ",${P4_KERNEL_LAB:-}," == *,irqcost,* ]]; then
 	cp "$script_dir/experiments/0155-irqcost.patch" "$patch_stage/"
 fi
+if [[ ",${P4_KERNEL_LAB:-}," == *,zba,* ]]; then
+	cp "$script_dir/experiments/0157-zba.patch" "$patch_stage/"
+fi
 if [[ -n "${P4_KERNEL_LAB:-}" ]]; then
 	$lab_profile && $c68_profile || { echo 'P4_KERNEL_LAB requires C68 m3-lab' >&2; exit 1; }
 	python3 "$script_dir/tools/kernel-lab.py" "$kernel_config_fragment" "$P4_KERNEL_LAB"
