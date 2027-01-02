@@ -9,6 +9,7 @@ import subprocess
 
 # A group may have only one active setting.
 GROUPS = [
+    {'rxpair': dict(MMC='y')},
     {'rxguard': dict(MMC='y')},
     {'dce': dict(LD_DEAD_CODE_DATA_ELIMINATION='y')},
     {'loop2': dict(BLK_DEV_LOOP='y', BLK_DEV_LOOP_MIN_COUNT='2')},
