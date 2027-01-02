@@ -536,6 +536,14 @@ and return to standby. Open sessions stay open without an idle timeout.
 [Emulator measurements](linux/tests/console-2027-01-02.md) show 476 KiB
 saved when all local consoles are waiting for input.
 
+**Native settings tool.** On this M3-lab branch, `m5-config` runs in C.
+The emulator measured **560 → 44 KiB** of additional NOMMU process
+memory and **13.946 → 0.457 ms** median elapsed time for `get hostname`.
+The compressed root filesystem grew by 72 KiB including the manual fallback
+`/usr/lib/board/m5-config-legacy`. A save with exit status 3 is unconfirmed.
+Check the drive before retrying. Hardware validation is pending.
+[Results, limits and test images](linux/tests/m5-config-2027-01-02.md)
+
 **Optional local C shell.** In M3-lab builds with `/usr/bin/m5sh`, run
 `touch /run/m5sh` and then `exit` on a separate line. The next local
 login uses m5sh. To restore BusyBox hush, run `rm -f /run/m5sh` and

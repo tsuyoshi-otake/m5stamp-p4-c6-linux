@@ -95,6 +95,10 @@ Wi-Fi の接続条件が異なる測定や `init=/bin/sh` の測定を混ぜな�
 Enter だけでもシェルが起動する。起動済みのシェルは `exit` で閉じるまで残る。
 [未操作時の測定と再接続テスト](linux/tests/console-2027-01-02.md)を参照。
 
+設定ツールの変更では `sh linux/tests/test-native-m5-config.sh` と[ゲスト比較](linux/tools/profile-config/README.md)を実行する。
+[計測値](linux/tests/m5-config-2027-01-02.md)はプロセスプールの追加ピークと操作単位の CPU 時間で比較する。
+一時 FAT の未確認保存、仮想フラッシュの再起動試験、実機の保存確認を区別する。USB 所有中は強制解除しない。
+
 対話シェルを変更したら `sh linux/tests/test-m5sh.sh` と[ゲスト比較](linux/tools/profile-shell/README.md)を実行する。
 既定は hush。`--mode console` だけでは m5sh が選択されないため、切替用の一時イメージも使う。
 [実測値](linux/tests/m5sh-2027-01-02.md)の待機時・操作時・終了時を区別し、Zbs を旧 P4 向けに有効化しない。

@@ -1,0 +1,39 @@
+# live3 boot 1
+MB_LOCAL_OK
+MB_SSH_OK
+MB_SYNC_READY
+MB_SAVE 1
+MB_BUSY
+MB_DONE
+
+# livepersist boot 1
+MB_DETACHED
+MB_SAVE 0
+MB_SAVED
+MB_DONE
+
+# livepersist boot 2
+MB_REBOOT_READ_OK
+MB_DONE
+
+# liveprobe boot 1
+MB_DRIVE
+MB_HOST
+MB_CONFIGURED
+MB_RC 1
+MB_ASK_EJECT
+MB_BUSY
+MB_HOST
+MB_CONFIGURED
+MB_RC 1
+MB_ASK_EJECT
+MB_BUSY
+MB_HOST
+MB_CONFIGURED
+MB_DONE
+
+# normal boot and UART
+PASS serial Wi-Fi + System menu
+stamp-console-ttyGS1 PASS 58.7s logs/native/stamp-console-ttyGS1.log
+stamp-stock PASS 51.7s logs/native/stamp-stock.log
+stamp-check PASS 29.4s logs/native/stamp-check.log
