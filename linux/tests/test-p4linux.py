@@ -8,6 +8,24 @@ import p4linux as emu
 
 
 class SmokeTest(unittest.TestCase):
+    def test_timer_dtb(self):
+        from unittest.mock import patch
+        offset = 0xf10000
+        blob = b'bootargs = "init=/sbin/init";'.ljust(64)
+        raw = b'\0' * offset + b'DTB!' + (64).to_bytes(4, 'big') + blob[8:] + b'\xff' * 96
+        def fake_dtc(args, input):
+            return blob if input.startswith(b'DTB!') else input
+        with patch.object(emu.subprocess, 'check_output', side_effect=fake_dtc):
+            result = emu.emulator_dtb(raw, 'dtc', 'periodic')
+            self.assertEqual(len(result), len(raw))
+            self.assertIn(b'nohz=off highres=off init=', result[offset:])
+            self.assertNotIn(b'nohz=off', emu.emulator_dtb(raw, 'dtc', 'lowres')[offset:])
+            with self.assertRaises(ValueError):
+                emu.emulator_dtb(raw[:-96] + b'X' * 96, 'dtc', 'periodic')
+            blob = b'bootargs = "highres=off";'
+            with self.assertRaises(ValueError):
+                emu.emulator_dtb(raw, 'dtc', 'periodic')
+
     def test_timeout_or_boot_prompt_alone_is_not_success(self):
         for mode in ("stock", "check", "console", "sdio", "hosted", "c6"):
             self.assertTrue(emu.check_output("stamp", mode, "~ # "))

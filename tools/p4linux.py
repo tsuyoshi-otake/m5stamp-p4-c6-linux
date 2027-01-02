@@ -292,6 +292,37 @@ def prepare_wasm(wd, args):
         shutil.copyfile(args.c6_elf, wd/"c6.elf")
 
 
+def emulator_dtb(raw, dtc, timers=None):
+    """Stage either an ISA trial or a timer control in the transient input."""
+    start = 0xf10000
+    size = int.from_bytes(raw[start+4:start+8], 'big')
+    if not 40 <= size <= 65536:
+        raise ValueError('invalid DTB size')
+    data = raw[start:start+size]
+
+    def convert(src, dst, blob):
+        return subprocess.check_output([dtc, '-q', '-I', src, '-O', dst], input=blob)
+
+    source = convert('dtb', 'dts', data)
+    if timers:
+        old = b'bootargs = "'
+        flags = {'lowres': b'highres=off ', 'periodic': b'nohz=off highres=off '}
+        new = old + flags[timers]
+        if source.count(old) != 1 or b'nohz=' in source or b'highres=' in source:
+            raise ValueError('missing or conflicting timer boot arguments')
+    else:
+        old = b'riscv,isa = "rv32imafc";'
+        new = b'riscv,isa = "rv32imafc_zbb";'
+        if (source.count(old) != 2 or b'riscv,isa-extensions' in source or
+                any(source.count(cpu) != 1 for cpu in (b'cpu@0 {', b'cpu@1 {'))):
+            raise ValueError('unexpected CPU declarations')
+    rebuilt = convert('dts', 'dtb', source.replace(old, new))
+    if (len(rebuilt) > 65536 or convert('dtb', 'dts', rebuilt).replace(new, old) != source or
+            any(v != 255 for v in raw[start+size:start+len(rebuilt)])):
+        raise ValueError('DTB overflow or unexpected changes')
+    return raw[:start] + rebuilt + raw[start+len(rebuilt):]
+
+
 def verbose_boot(raw):
     """Expose the card enumeration line without touching kernel, rootfs or init."""
     start = 0xf10000
@@ -373,7 +404,12 @@ def main():
     p.add_argument("--c6-elf", type=Path, help="matching network_adapter.elf for a local C6 build")
     p.add_argument("--require-dhcp", action="store_true",
                    help="also require P4 SoftAP and DHCP server readiness in hosted mode")
+    p.add_argument("--timer-control", choices=("lowres", "periodic"),
+                   help="modify timer boot arguments in the temporary hosted image")
+    p.add_argument("--dtc", default="dtc", help="device tree compiler for timer trials")
     args = p.parse_args()
+    if args.timer_control and args.mode != "hosted":
+        p.error("--timer-control requires --mode hosted")
     if args.require_dhcp and args.mode != "hosted":
         p.error("--require-dhcp requires --mode hosted")
     if sys.platform != "linux" or platform.machine() != "x86_64":
@@ -418,6 +454,8 @@ def main():
             else:
                 raw = gzip.decompress(asset(board, args.cache).read_bytes())
                 verify(raw, IMAGES[board])
+            if args.timer_control:
+                raw = emulator_dtb(raw, args.dtc, args.timer_control)
             print(board, "SHA-256", hashlib.sha256(raw).hexdigest())
             for mode in (["stock","check"] if args.mode == "all" else [args.mode]):
                 ports = ["ttyGS1", "tty1"] if board == "tab5" else ["ttyGS1"]

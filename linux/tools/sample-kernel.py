@@ -68,40 +68,10 @@ def summarize(rows, duration):
             raise ValueError('missing ' + key)
 
 
-def emulator_dtb(raw, dtc, timers=None):
-    """Stage either an ISA trial or a timer control in the transient input."""
-    size = int.from_bytes(raw[END+4:END+8], 'big')
-    if not 40 <= size <= 65536:
-        raise ValueError('invalid DTB size')
-    data = raw[END:END+size]
-
-    def convert(src, dst, blob):
-        return sp.check_output([dtc, '-q', '-I', src, '-O', dst], input=blob)
-
-    source = convert('dtb', 'dts', data)
-    if timers:
-        old = b'bootargs = "'
-        flags = {'lowres': b'highres=off ', 'periodic': b'nohz=off highres=off '}
-        new = old + flags[timers]
-        if source.count(old) != 1 or b'nohz=' in source or b'highres=' in source:
-            raise ValueError('missing or conflicting timer boot arguments')
-    else:
-        old = b'riscv,isa = "rv32imafc";'
-        new = b'riscv,isa = "rv32imafc_zbb";'
-        if (source.count(old) != 2 or b'riscv,isa-extensions' in source or
-                any(source.count(cpu) != 1 for cpu in (b'cpu@0 {', b'cpu@1 {'))):
-            raise ValueError('unexpected CPU declarations')
-    rebuilt = convert('dts', 'dtb', source.replace(old, new))
-    if (len(rebuilt) > 65536 or convert('dtb', 'dts', rebuilt).replace(new, old) != source or
-            any(v != 255 for v in raw[END+size:END+len(rebuilt)])):
-        raise ValueError('DTB overflow or unexpected changes')
-    return raw[:END] + rebuilt + raw[END+len(rebuilt):]
-
-
 def run(args, wd):
     raw = repack(args.image, wd, args.warm, args.duration)
     if args.emulator_zbb or args.timer_control:
-        raw = emulator_dtb(raw, args.dtc, args.timer_control)
+        raw = p4.emulator_dtb(raw, args.dtc, args.timer_control)
     print('INPUT', hashlib.sha256(args.image.read_bytes()).hexdigest())
     print('PROBE', hashlib.sha256(raw).hexdigest(), flush=True)
     p4.unpack(p4.asset('emu', args.cache), 'esp-emu-1.7.0-x86_64-unknown-linux-gnu/esp-emu', wd / 'esp-emu')
