@@ -52,11 +52,14 @@ python3 tools/p4linux.py stamp --mode sdio --image "$P4_BIN"
   で指定する。単体の `network_adapter.bin` は結合済みイメージの代わりには使えない。
 - 同時実行では [tools/p4-sdio.mjs](tools/p4-sdio.mjs) が公式 WASM 版を2個起動する。
   Stamp-P4 は GPIO42 で C6 をリセットする。カード認識ログのため一時 DTB の loglevel を 4 から 7 に上げる。
-  仮想カードの CIS（カード識別情報）を補い、CMD53 の応答が全ゼロの場合は
-  長さなどを確認して C6 の送信 DMA にある実データを読み取る。実機の電気的特性や転送時間は再現しない。
-- 2027-01-02 の配布版検証では `stock`、`check`、`c6`、`sdio` が合格した。
-  mmc0 の認識後、C6 の起動通知 40 バイトと P4 の初期化要求 20 バイトを確認した。
-  **`hosted` は未合格。** `Command[0x1] timed out` の後に `wlan0 did not appear` が出る。
+  カードの CIS は仮想。CMD53 読取が ACK 付きで全ゼロの場合だけ、
+  C6 がキューに入れた単一 DMA 記述子を検査し、実データと RX_EOF を反映する。
+  [SLC の補完処理](tools/p4-slc.mjs) は ESP-EMU 1.7.0 の特定の WASM に依存する。
+  更新時はバイナリのハッシュとレジスタ配置を再検証する。
+- [2027-01-02 の統合ゲスト試験](linux/tests/hosted-2027-01-02.md)で、
+  `hosted` は C6 の INIT 応答、Linux の wlan0 生成とコンソール待機まで合格した。
+  CMD52 で PKT_LEN を分割読取中は C6 の実行単位を 64 命令に下げる。
+  コマンドのタイムアウト、SoftAP と DHCP の起動状態は別に確認する。
   `ES_SDIO_LOAD_OK` だけでは C6 接続の証拠にならない。
   Wi-Fi、SoftAP、DHCP、SSH 疎通、USB ストレージは実機で別途検証する。
 - 結果は `p4-results/` に保存される。テスト対象のコミット、イメージの SHA-256、
