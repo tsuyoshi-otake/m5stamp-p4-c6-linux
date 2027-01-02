@@ -20,6 +20,8 @@ GROUPS = [
     {'novector': dict(RISCV_ISA_V='n')},
     {'novendor': {f'RISCV_ISA_VENDOR_EXT_{v}': 'n'
                   for v in ('ANDES', 'MIPS', 'SIFIVE', 'THEAD')}},
+    {'direct': dict(SQUASHFS_FILE_CACHE='n', SQUASHFS_FILE_DIRECT='y')},
+    {'frag1': dict(SQUASHFS_EMBEDDED='y', SQUASHFS_FRAGMENT_CACHE_SIZE='1')},
 ]
 
 
@@ -39,6 +41,8 @@ def settings(names):
                                   ('C68_DEAF_TRACE', 'C68_DEAF_RESET', 'C68_MRET_TRACE',
                                    'C68_TIMER_OBSERVE')):
         raise SystemExit('periodic tick diagnostics conflict with tickless idle')
+    if {'direct', 'frag1'}.intersection(selected):
+        result.update(SQUASHFS_LZ4='y', SQUASHFS_ZLIB='y', SQUASHFS_DECOMP_SINGLE='y')
     return result
 
 

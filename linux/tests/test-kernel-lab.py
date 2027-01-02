@@ -47,3 +47,4 @@ rejects(runpy.run_path(str(Path(__file__).resolve().parents[1] /
 assert settings('pace,hrt')['HIGH_RES_TIMERS'] == 'y'
 assert 'HIGH_RES_TIMERS' not in settings('pace')
 assert len(settings('novector,novendor')) == 5
+assert settings('direct,frag1')['SQUASHFS_FRAGMENT_CACHE_SIZE'] == '1'
