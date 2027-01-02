@@ -5,10 +5,12 @@ import argparse
 import os
 from pathlib import Path
 import re
+import subprocess
 
 # A group may have only one active setting.
 GROUPS = [
     {f'log{n}': {'LOG_BUF_SHIFT': str(n)} for n in range(14, 18)},
+    {'fixed': dict(PHYS_RAM_BASE_FIXED='y', PHYS_RAM_BASE='0x48000000', RELOCATABLE='n')},
 ]
 
 
@@ -43,6 +45,18 @@ def configure(path, options, check=False):
         path.write_text('\n'.join(lines) + '\n')
 
 
+def check_layout(symbols, size):
+    addresses = {}
+    for line in symbols.splitlines():
+        match = re.fullmatch(r'([0-9a-fA-F]+) +. +(_start|_end)', line)
+        if match:
+            addresses[match[2]] = int(match[1], 16)
+    start = addresses.get('_start')
+    if (start != 0x48000000 or not 0 < size <= 0x780000 or
+            not start + size <= addresses.get('_end', 0) <= 0x487ff000):
+        raise SystemExit(f'invalid fixed kernel or CPU1 handoff overlap: {addresses}, {size}')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('config', type=Path)
@@ -52,6 +66,11 @@ def main():
     args = parser.parse_args()
     opts = settings(args.experiments)
     configure(args.config, opts, args.check)
+    if args.check and 'fixed' in args.experiments.split(','):
+        tree = args.config.parent
+        nm = tree.parents[1] / 'host/bin/riscv32-buildroot-linux-uclibc-nm'
+        check_layout(subprocess.check_output([nm, tree / 'vmlinux'], text=True),
+                     (tree / 'arch/riscv/boot/Image').stat().st_size)
     if args.check:
         configure(args.config, dict(SMP='y', MMU='n', PRINTK='y', BINFMT_FLAT='y',
                                     MODULES='y', STACKPROTECTOR_STRONG='y'), True)

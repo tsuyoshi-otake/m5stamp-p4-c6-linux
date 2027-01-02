@@ -32,3 +32,9 @@ with tempfile.TemporaryDirectory() as work:
             rejects(configure, path, opts, True)
     for invalid in ('', 'log14,log16', 'log15,log15', 'log12', 'unknown'):
         rejects(settings, invalid)
+
+layout = '48000000 T _start\n487ff000 B _end'
+lab['check_layout'](layout, 0x780000)
+rejects(lab['check_layout'], layout, 0x780001)
+rejects(lab['check_layout'], layout.replace('ff000', 'ff001'), 1)
+rejects(lab['check_layout'], layout.replace('4800', '0000'), 1)
