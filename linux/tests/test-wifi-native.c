@@ -27,7 +27,7 @@ static int fake_stat(const char *, struct stat *);
 const char *conf;
 static struct {
 	int ticks, sup, child, exit_after, signals, direct, broadcast, hup, online_at;
-	int client, leases, addr, released, renewed, server, busy, ntps, rtc, synced, ntp_rc;
+	int client, leases, addr, released, renewed, server, busy, native_busy, ntps, rtc, synced, ntp_rc;
 	int connecting, reset, phy, info, info_at, bad_sdio, log_reads, up, pre, attempts, reject;
 	int ap, countries, stale, errors, assoc, connected, ap_running;
 	const char *prefix, *ntp;
@@ -68,6 +68,7 @@ int process(const char *name, int sig)
 	if (!strcmp(name, "udhcpd")) return t.server;
 	if (!strcmp(name, "inetd")) return 1;
 	if (!strcmp(name, "ntpd")) return t.busy;
+	if (!strcmp(name, "ntp-once")) return t.native_busy;
 	assert(!strcmp(name, "udhcpc"));
 	if (sig == SIGUSR2) t.released++;
 	if (sig == SIGUSR1) {
@@ -188,10 +189,16 @@ pid_t background(const char *const *argv)
 		t.connected++;
 		return 111;
 	}
+#if NTP_NATIVE
+	assert(!strcmp(argv[0], NTP_BIN) && !argv[2]);
+	t.ntps++;
+	strcpy(t.host, argv[1]);
+#else
 	assert(!strcmp(argv[0], NTP_BIN) && !strcmp(argv[1], "-n"));
 	assert(!strcmp(argv[2], "-q") && !strcmp(argv[3], "-p") && !argv[5]);
 	t.ntps++;
 	strcpy(t.host, argv[4]);
+#endif
 	return 111;
 }
 
@@ -207,7 +214,7 @@ int command(const char *const *argv, char *buf, size_t cap)
 			assert(!strcmp(argv[6], "ap"));
 		}
 	} else if (!strcmp(argv[0], NTP_BIN)) {
-		assert(!strcmp(argv[4], "rtc.test"));
+		assert(!strcmp(argv[NTP_NATIVE ? 1 : 4], "rtc.test"));
 		return t.ntp_rc;
 	} else if (!strcmp(argv[0], ROOT "/etc/init.d/S02rtc")) {
 		assert(!strcmp(argv[1], "synced"));
@@ -344,9 +351,14 @@ static void test_settings(void)
 	t.ntp = "time.test"; sync_time(); assert(t.ntps == 1 && !strcmp(t.host, t.ntp));
 	t.ntp = ""; sync_time(); assert(t.ntps == 2 && !strcmp(t.host, "pool.ntp.org"));
 	t.busy = 1; sync_time(); assert(t.ntps == 2);
-	t.busy = 0; t.ntp = NULL; sync_time(); assert(t.ntps == 2);
+	t.busy = 0; t.native_busy = 1; sync_time(); assert(t.ntps == 2);
+	t.native_busy = 0; t.ntp = NULL; sync_time(); assert(t.ntps == 2);
 	t.ntp = "rtc.test"; t.rtc = 1; sync_time();
-#ifdef TAB5
+#if defined(TAB5) && NTP_NATIVE
+	assert(t.ntps == 3 && !t.connected);
+	t.ntp_rc = 1; assert(wifi_ntp_sync(t.host));
+	t.ntp_rc = 0; assert(!wifi_ntp_sync(t.host) && !t.synced);
+#elif defined(TAB5)
 	assert(t.ntps == 2 && t.connected == 1);
 	t.ntp_rc = 1; assert(wifi_ntp_sync(t.host) && !t.synced);
 	t.ntp_rc = 0; assert(!wifi_ntp_sync(t.host) && t.synced == 1);
@@ -420,7 +432,7 @@ static void test_state(void)
 
 int main(int argc, char **argv)
 {
-	const char *dirs[] = {"run", "etc", "boot", "proc", "proc/net", "dev", "usr", "usr/sbin",
+	const char *dirs[] = {"run", "etc", "boot", "proc", "proc/net", "dev", "usr", "usr/lib", "usr/lib/board", "usr/sbin",
 			      "sys", "sys/class", "sys/class/net", "sys/class/net/wlan0", "sbin", "var"};
 	for (size_t i = 0; i < sizeof(dirs)/sizeof(*dirs); i++) {
 		char path[512];

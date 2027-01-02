@@ -9,7 +9,14 @@
 #define WPA_CONF RUN ".es-wpa-conf"
 #define STA_WAIT RUN ".sta-wait"
 #define DHCP_CLIENT ROOT "/sbin/udhcpc"
+#ifndef NTP_NATIVE
+#define NTP_NATIVE 1
+#endif
+#if NTP_NATIVE
+#define NTP_BIN ROOT "/usr/lib/board/ntp-once"
+#else
 #define NTP_BIN ROOT "/usr/sbin/ntpd"
+#endif
 #define SSH_INIT ROOT "/etc/init.d/S85ssh"
 
 static int signal_pid(int pid, int sig)
@@ -118,9 +125,13 @@ int wifi_status(const char *state, const char *ip, const char *mask,
  * time sync may write the RTC. No shell waits alongside ntpd. */
 int wifi_ntp_sync(const char *host)
 {
+#if NTP_NATIVE
+	return CMD(NTP_BIN, host);
+#else
 	if (CMD(NTP_BIN, "-n", "-q", "-p", host))
 		return 1;
 	return CMD(ROOT "/etc/init.d/S02rtc", "synced");
+#endif
 }
 #endif
 
@@ -137,9 +148,14 @@ static void sync_time(void)
 	} else if (errno != ENOENT) {
 		goto failed;
 	}
-	if (!strcmp(server, "none") || process("ntpd", 0))
+	if (!strcmp(server, "none") || process("ntpd", 0) || process("ntp-once", 0))
 		return;
 	const char *host = *server ? server : "pool.ntp.org";
+#if NTP_NATIVE
+	/* The client owns both its timeout and the optional RTC writeback.
+	 * Never wait here while holding .netapply.lock. */
+	SPAWN(NTP_BIN, host);
+#else
 #ifdef TAB5
 	if (!stat(ROOT "/dev/rtc0", &st) && S_ISCHR(st.st_mode)) {
 		SPAWN(ROOT "/etc/init.d/S40network", "--ntp-sync", host);
@@ -147,6 +163,7 @@ static void sync_time(void)
 	}
 #endif
 	SPAWN(NTP_BIN, "-n", "-q", "-p", host);
+#endif
 	return;
 
 failed:

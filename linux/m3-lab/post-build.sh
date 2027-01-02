@@ -245,7 +245,7 @@ if [ -x "${FLTHDR}" ]; then
 			}
 		fi
 	done
-	for bin in usr/lib/board/network-init usr/sbin/wpa_supplicant usr/sbin/iw \
+	for bin in usr/lib/board/network-init usr/lib/board/ntp-once usr/sbin/wpa_supplicant usr/sbin/iw \
 		usr/lib/board/m5-config-menu usr/lib/board/m5-config-write usr/lib/board/s05tmpfs \
 		usr/bin/tcpdump usr/sbin/boot-commit; do
 		if [ -f "${TARGET_DIR}/${bin}" ]; then
