@@ -1,8 +1,19 @@
-Subject: USB mass storage: expose the backing write sequence for snapshots
+Subject: USB mass storage: expose the backing write sequence and pollable backing events
+
+Keep write_seq odd during each backing write. A separate read-only event_seq
+module parameter supports POLLPRI for completed writes, ejects and reattaches.
+Acknowledge it by reading from offset zero before checking write_seq and LUN
+state. The attribute exists only on builds providing the notification path.
 
 --- a/drivers/usb/gadget/function/f_mass_storage.c
 +++ b/drivers/usb/gadget/function/f_mass_storage.c
-@@ -738,3 +738,10 @@
+@@ -189,3 +189,5 @@
+ #include <linux/freezer.h>
++#include <linux/atomic.h>
+ #include <linux/module.h>
++#include <linux/sysfs.h>
+ #include <linux/uaccess.h>
+@@ -738,3 +740,41 @@
 +/* The gadget has a single backing writer. Odd while a write is active.
 + * A conservative extra rescan for another LUN is harmless. */
 +static unsigned int write_seq;
@@ -10,10 +21,41 @@ Subject: USB mass storage: expose the backing write sequence for snapshots
 +MODULE_PARM_DESC(write_seq, "Backing file write sequence");
 +static DEFINE_MUTEX(backing_write_mutex);
 +
++#if defined(MODULE) && defined(CONFIG_SYSFS)
++/* Wake hint only. Userspace must re-read write_seq and the LUN file
++ * after polling, including after missed/coalesced transitions. */
++static atomic_t event_seq = ATOMIC_INIT(0);
++
++static int event_seq_get(char *buf, const struct kernel_param *kp)
++{
++	return sysfs_emit(buf, "%u\n", (unsigned int)atomic_read(&event_seq));
++}
++
++/* Module argument parsing also calls .set for read-only attributes. */
++static int event_seq_set(const char *val, const struct kernel_param *kp)
++{
++	return -EPERM;
++}
++
++static const struct kernel_param_ops event_seq_ops = {
++	.set = event_seq_set,
++	.get = event_seq_get,
++};
++module_param_cb(event_seq, &event_seq_ops, NULL, 0444);
++MODULE_PARM_DESC(event_seq, "Pollable backing write or LUN ownership event");
++
++void fsg_backing_event(void)
++{
++	/* Publish completed changes before advancing the event counter. */
++	atomic_inc_return(&event_seq);
++	sysfs_notify(&THIS_MODULE->mkobj.kobj, "parameters", "event_seq");
++}
++#endif
++
  static int do_write(struct fsg_common *common)
  {
  	struct fsg_lun		*curlun = common->curlun;
-@@ -882,6 +889,12 @@
+@@ -882,6 +922,13 @@
  		/* Perform the write */
  		file_offset_tmp = file_offset;
 +		mutex_lock(&backing_write_mutex);
@@ -24,5 +66,38 @@ Subject: USB mass storage: expose the backing write sequence for snapshots
 +		smp_mb();
 +		WRITE_ONCE(write_seq, write_seq + 1);
 +		mutex_unlock(&backing_write_mutex);
++		fsg_backing_event();
  		VLDBG(curlun, "file write %u @ %llu -> %d\n", amount,
  				(unsigned long long)file_offset, (int)nwritten);
+--- a/drivers/usb/gadget/function/storage_common.h
++++ b/drivers/usb/gadget/function/storage_common.h
+@@ -200,3 +200,8 @@
++#if defined(MODULE) && defined(CONFIG_SYSFS)
++void fsg_backing_event(void);
++#else
++static inline void fsg_backing_event(void) {}
++#endif
+ void fsg_lun_close(struct fsg_lun *curlun);
+ int fsg_lun_open(struct fsg_lun *curlun, const char *filename);
+ int fsg_lun_fsync_sub(struct fsg_lun *curlun);
+--- a/drivers/usb/gadget/function/storage_common.c
++++ b/drivers/usb/gadget/function/storage_common.c
+@@ -174,4 +174,5 @@
+-		curlun->filp = NULL;
+-	}
++		curlun->filp = NULL;
++		fsg_backing_event();
++	}
+ }
+ EXPORT_SYMBOL_GPL(fsg_lun_close);
+@@ -268,5 +269,6 @@
+-	curlun->num_sectors = num_sectors;
+-	LDBG(curlun, "open backing file: %s\n", filename);
+-	return 0;
+-
++	curlun->num_sectors = num_sectors;
++	fsg_backing_event();
++	LDBG(curlun, "open backing file: %s\n", filename);
++	return 0;
++
+ out:

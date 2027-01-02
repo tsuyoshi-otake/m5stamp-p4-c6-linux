@@ -37,3 +37,7 @@ CONFIG_IP_MULTICAST=y
 # MemTotal 20176 -> 21040 kB on the board.
 # CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE is not set
 CONFIG_CC_OPTIMIZE_FOR_SIZE=y
+
+# bootsyncd watches the parent directories of atomically replaced requests.
+# INOTIFY_USER selects FSNOTIFY. The M2 network profile already enables NET.
+CONFIG_INOTIFY_USER=y

@@ -1,0 +1,26 @@
+BW start old
+BW old link 0.68 1.43
+BW old settle 5.45 9.46
+BW old eject 9.66 10.46
+BW pass old
+BW start new
+BW new link 10.77 10.77
+BW new settle 14.86 17.86
+BW new eject 18.08 18.08
+BW pass new
+BW start zbb
+BW zbb link 18.44 18.44
+BW zbb settle 22.52 25.53
+BW zbb eject 25.75 25.75
+BW pass zbb
+BW_OK
+BW_DONE
+stamp old link 0.75 s
+stamp old settle 4.01 s
+stamp old eject 0.80 s
+stamp new link 0.00 s
+stamp new settle 3.00 s
+stamp new eject 0.00 s
+stamp zbb link 0.00 s
+stamp zbb settle 3.01 s
+stamp zbb eject 0.00 s

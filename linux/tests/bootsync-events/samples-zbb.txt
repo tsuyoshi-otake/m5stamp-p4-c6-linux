@@ -1,0 +1,72 @@
+IMAGE stamp f59d1aec6fb54f0c9fe66c16b0208c1db6a91a4a03900e43cb797994251cc7b9 c075940cca6755c62129f7e50ba5a209bd0c5875a9fc74f685ec59b48506ecc6
+IDLE start 84 warmup 65 seconds 50 wait fifo
+SOURCES 1 1 0
+IDLE before process 1 (init) 28672
+IDLE before sched 1 (init) 171.111198 653
+IDLE before process 50 (syslogd) 28672
+IDLE before sched 50 (syslogd) 0.518751 5
+IDLE before process 79 (respawn) 20480
+IDLE before sched 79 (respawn) 0.565750 2
+IDLE before process 80 (inetd) 28672
+IDLE before sched 80 (inetd) 2.074312 4
+IDLE before process 84 (probe) 569344
+IDLE before process 85 (console-wait) 20480
+IDLE before sched 85 (console-wait) 2.140812 4
+IDLE before process 86 (bootsyncd) 36864
+IDLE before sched 86 (bootsyncd) 55.903815 43
+IDLE before voluntary 41
+IDLE before process 88 (mdnsd) 24576
+IDLE before sched 88 (mdnsd) 2.018811 4
+IDLE before pool total 10485760
+IDLE before pool largest_free 5042176
+IDLE before pool alloc_fail 0
+IDLE before pool fallback 0
+IDLE before pool user_denied 0
+IDLE before pool system_alloc_fail 0
+IDLE before pool used 757760
+IDLE before probe_vsize 569344
+IDLE before used_without_probe 188416
+IDLE before vsize_without_probe 188416
+IDLE before MemAvailable 7652 kB
+IDLE before wlan0 absent
+IDLE before uptime 98.13 193.60
+IDLE before cpu 88 0 177 19360 0 0 0 0 0 0
+IDLE before cpu0 74 0 129 9609 0 0 0 0 0 0
+IDLE before cpu1 14 0 48 9750 0 0 0 0 0 0
+IDLE before ctxt 10053
+IDLE before processes 102
+IDLE after uptime 148.14 293.61
+IDLE after cpu 88 0 177 29361 0 0 0 0 0 0
+IDLE after cpu0 74 0 129 14610 0 0 0 0 0 0
+IDLE after cpu1 14 0 48 14750 0 0 0 0 0 0
+IDLE after ctxt 10225
+IDLE after processes 102
+IDLE after process 1 (init) 28672
+IDLE after sched 1 (init) 171.111198 653
+IDLE after process 50 (syslogd) 28672
+IDLE after sched 50 (syslogd) 0.518751 5
+IDLE after process 79 (respawn) 20480
+IDLE after sched 79 (respawn) 0.565750 2
+IDLE after process 80 (inetd) 28672
+IDLE after sched 80 (inetd) 2.074312 4
+IDLE after process 84 (probe) 569344
+IDLE after process 85 (console-wait) 20480
+IDLE after sched 85 (console-wait) 2.140812 4
+IDLE after process 86 (bootsyncd) 36864
+IDLE after sched 86 (bootsyncd) 56.582253 49
+IDLE after voluntary 47
+IDLE after process 88 (mdnsd) 24576
+IDLE after sched 88 (mdnsd) 2.018811 4
+IDLE after pool total 10485760
+IDLE after pool largest_free 5042176
+IDLE after pool alloc_fail 0
+IDLE after pool fallback 0
+IDLE after pool user_denied 0
+IDLE after pool system_alloc_fail 0
+IDLE after pool used 757760
+IDLE after probe_vsize 569344
+IDLE after used_without_probe 188416
+IDLE after vsize_without_probe 188416
+IDLE after MemAvailable 7644 kB
+IDLE after wlan0 absent
+IDLE_SAMPLE_COMPLETE

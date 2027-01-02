@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Idle supervisor for NOMMU. Keep FAT, credential and flash operations in
- * the existing, synchronous shell worker. No shell or child on idle ticks. */
+ * the existing, synchronous shell worker. No shell or child on idle deadlines. */
 #include <sys/stat.h>
 #include <sys/statfs.h>
 #include <linux/magic.h>
@@ -31,8 +31,16 @@
 #define WORKER ROOT "/usr/sbin/bootsyncd"
 #define NETWORK ROOT "/etc/init.d/S40network"
 
+#include "events.h"
+#ifdef BOOTSYNC_COUNT
+#include "count.h"
+#endif
+#ifndef drive_clock
+#define drive_clock monotonic_ms
+#endif
+
 static volatile sig_atomic_t stopping;
-static void stop(int sig) { (void)sig; stopping = 1; }
+static void stop(int sig) { if (sig != SIGCHLD) stopping = 1; }
 static int network_active;
 
 #ifdef BOOTSYNC_RV32
@@ -49,15 +57,9 @@ static int install_stop(int sig)
 	return syscall(SYS_rt_sigaction, sig, &act, NULL, sizeof(act.mask));
 }
 
-static int wait_tick(void)
-{
-	const long long second[2] = {1, 0};
-	return syscall(SYS_clock_nanosleep_time64, CLOCK_MONOTONIC, 0, second, NULL);
-}
 #else
 #define boot_env environ
 static int install_stop(int sig) { return signal(sig, stop) == SIG_ERR ? -1 : 0; }
-static int wait_tick(void) { sleep(1); return 0; }
 #endif
 
 /* Return the length (zero is a valid ejected LUN), or a negative error.
@@ -106,6 +108,7 @@ static int launch(char *const args[], int async)
 	if (async && fd < 0) return -1;
 	pid_t pid = vfork();
 	if (!pid) {
+		if (syscall(SYS_rt_sigprocmask, SIG_SETMASK, &normal_mask, NULL, sizeof(normal_mask))) _exit(126);
 		if (fd >= 0) {
 			dup2(fd, 0); dup2(fd, 1); dup2(fd, 2);
 			if (fd > 2) close(fd);
@@ -230,22 +233,19 @@ static int dt_is(const char *path, const char *value)
 	       !strcmp(text, value);
 }
 
+static int local_board(void);
+
 static enum ownership ownership(void)
 {
 	static int lun_fd = -1;
-	static int local_only, checked;
+	static int local_only;
 	static char file[512];
 	if (local_only) return LOCAL;
 	char buf[256];
 	if (!file[0]) {
 		int found = find_lun(file, sizeof(file));
 		if (found < 0) return UNKNOWN;
-		if (!found && !checked) {
-			checked = 1;
-			local_only = dt_is(DT "/model", "M5Stack Tab5") &&
-				dt_is(DT "/soc/usb@50040000/status", "disabled") &&
-				dt_is(DT "/soc/usb@50000000/dr_mode", "host");
-		}
+		if (!found) local_only = local_board();
 		if (!found) return LOCAL;
 	}
 	int n = read_attr(file, buf, sizeof(buf), &lun_fd);
@@ -281,14 +281,18 @@ static int generation(char current[48])
 struct drive {
 	char seen[48];
 	time_t observed;
-	int pending, quiet, attempts, delay, reattach, success;
+	ino_t inode;
+	long observed_ns;
+	uint64_t settle, retry, reattach;
+	int pending, attempts, success, returned;
 	enum ownership last;
 };
 
 static void give_back(struct drive *d)
 {
 	int rc = worker("--return", d->success ? "1" : "0", "");
-	d->reattach = rc ? 4 : 0;
+	d->reattach = rc ? drive_clock() + 4000 : 0;
+	d->returned = !rc;
 }
 
 static int editor_ready(void)
@@ -301,7 +305,9 @@ static int editor_ready(void)
 	return !kill((pid_t)pid, 0) || errno != ESRCH;
 }
 
-static void drive_tick(struct drive *d)
+/* Resume a damaged/incomplete observation with a full quiet period. Times
+ * are absolute and sampled again after blocking flash/reattach workers. */
+static uint64_t drive_step(struct drive *d, uint64_t now, unsigned events)
 {
 	enum ownership state = ownership();
 	if (state != d->last) {
@@ -310,13 +316,15 @@ static void drive_tick(struct drive *d)
 		format_text(msg, sizeof(msg), "ownership=%s", names[state]);
 		watch_log(msg);
 		d->last = state;
+		d->returned = 0;
 	}
-	if (state == UNKNOWN) { d->quiet = 0; return; }
+	if (state == UNKNOWN) { d->settle = 0; return now + 1000; }
 	if (state == EJECTED) {
-		if (editor_ready()) return;
-		if (d->reattach > 0) {
-			if (!--d->reattach) give_back(d);
-			return;
+		if (editor_ready()) return now + 1000;
+		if (d->reattach) {
+			if (now < d->reattach) return d->reattach;
+			give_back(d);
+			return d->reattach ? d->reattach : now + 1000;
 		}
 	} else d->reattach = 0;
 
@@ -325,40 +333,77 @@ static void drive_tick(struct drive *d)
 	if (generation(current) || stat(IMAGE, &st)) {
 		if (!d->pending) mark(PENDING);
 		d->pending = 1;
-		d->quiet = 0;
-		return;
+		d->settle = 0;
+		return now + 1000;
 	}
-	if (strcmp(d->seen, current) || st.st_mtime > d->observed) {
-		if (mark(PENDING)) return;
+	/* Old gadgets may have no write_seq. Detect same-second modifications
+	 * and image swaps, including a local rename with preserved mtime. */
+	int modified = (events & IMAGE_WRITE) && (state == LOCAL || access(SEQ, F_OK));
+	if (strcmp(d->seen, current) || st.st_mtime > d->observed ||
+	    (d->inode && (d->inode != st.st_ino || st.st_mtime != d->observed ||
+			  st.st_mtim.tv_nsec != d->observed_ns)) || modified) {
+		if (mark(PENDING)) return now + 1000;
 		strcpy(d->seen, current);
-		d->observed = st.st_mtime;
 		d->pending = 1;
-		d->quiet = d->delay = d->attempts = 0;
-		if (state != EJECTED) return;
+		d->attempts = d->returned = 0;
+		d->retry = 0;
+		d->settle = drive_clock() + 3000;
 	}
+	d->observed = st.st_mtime;
+	d->observed_ns = st.st_mtim.tv_nsec;
+	d->inode = st.st_ino;
 	if (d->attempts > 3) {
 		if (state == EJECTED && !access(RESERVE, F_OK)) {
 			if (access(RESERVE "/error", F_OK)) mark(RESERVE "/error");
 		}
-		return;
+		return now + 10000;
 	}
-	if (state != EJECTED && (!d->pending || ++d->quiet < 3)) return;
-	if (d->delay > 0) { --d->delay; return; }
-	/* Mark before launching the worker, even on an immediate eject.
-	 * The worker rechecks the expected generation before and after copy. */
-	if (mark(PENDING)) return;
+	if (state != EJECTED) {
+		if (!d->pending) return now + 10000;
+		if (!d->settle) d->settle = drive_clock() + 3000;
+		if (now < d->settle) return d->settle;
+	} else if (d->returned && !d->pending) {
+		/* A reserved editor can leave without publishing. Return the
+		 * already saved drive without reapplying the same generation. */
+		give_back(d);
+		return d->reattach ? d->reattach : now + 1000;
+	}
+	if (now < d->retry) return d->retry;
+	if (mark(PENDING)) return now + 1000;
 	d->success = !worker("--save", state == EJECTED ? "eject" : "settle", current);
 	if (d->success) {
 		d->pending = d->attempts = 0;
+		d->retry = d->settle = 0;
 		unlink(PENDING);
 	} else if (++d->attempts > 3) {
 		watch_log("NOT saved after retries; edit again or restart bootsyncd to retry");
 		d->pending = 0;
 	} else {
 		d->pending = 1;
-		d->delay = (1 << (d->attempts - 1)) - 1;
+		d->retry = drive_clock() + (1000U << (d->attempts - 1));
+		return d->retry;
 	}
-	if (state == EJECTED && !d->pending) give_back(d);
+	if (state == EJECTED) {
+		give_back(d);
+		return d->reattach ? d->reattach : now + 1000;
+	}
+	return now + 10000;
+}
+
+static void init_drive(struct drive *d)
+{
+	struct stat st;
+	if (line(RUN ".boot-done", d->seen, sizeof(d->seen)) <= 0)
+		strcpy(d->seen, "0:0");
+	if (!stat(RUN ".bootsync-seen", &st)) d->observed = st.st_mtime;
+	d->pending = !access(PENDING, F_OK) || !access(RUN ".boot-applying", F_OK);
+}
+
+static int local_board(void)
+{
+	return dt_is(DT "/model", "M5Stack Tab5") &&
+		dt_is(DT "/soc/usb@50040000/status", "disabled") &&
+		dt_is(DT "/soc/usb@50000000/dr_mode", "host");
 }
 
 int main(int argc, char **argv, char **envp)
@@ -371,29 +416,69 @@ int main(int argc, char **argv, char **envp)
 	(void)envp;
 #endif
 	struct drive drive = {0};
-	struct stat st;
+	struct sources s = {.fd={{-1,POLLIN,0},{-1,POLLIN,0},{-1,POLLPRI,0}}};
 	umask(077);
-	if (install_stop(SIGTERM) || install_stop(SIGINT)) return 1;
-	if (line(RUN ".boot-done", drive.seen, sizeof(drive.seen)) <= 0)
-		strcpy(drive.seen, "0:0");
-	if (!stat(RUN ".bootsync-seen", &st)) drive.observed = st.st_mtime;
-	drive.pending = !access(PENDING, F_OK) || !access(RUN ".boot-applying", F_OK);
+	if (install_stop(SIGTERM) || install_stop(SIGINT) || install_stop(SIGCHLD) ||
+	    block_signals()) return 1;
+	s.local = local_board();
+	subscribe(&s);
+	init_drive(&drive);
 	if (mark(RUN ".bootsync-ready")) return 1;
-	watch_log(ownership() == LOCAL
-	          ? "Daemon started; boot-edit changes are saved 3 s after they are written"
-	          : "Daemon started; drive changes are saved 3 s after the host stops writing");
-	unsigned log_ticks = 0;
+	char msg[72];
+	format_text(msg, sizeof(msg), "events files=%d link=%d usb=%d", s.fd[FILES].fd >= 0,
+		    s.fd[LINKS].fd >= 0, s.local ? 2 : s.fd[USB].fd >= 0);
+	watch_log(msg);
+	unsigned events = RESCAN, batches = 0;
+	uint64_t now = monotonic_ms(), trim = now + 30000, audit = now + 10000;
+	uint64_t drive_due = now;
 	while (!stopping) {
-		if (wait_tick() < 0 && errno != EINTR) return 1;
-		if (stopping) break;
 		reap_network();
-		network_tick();
-		if (++log_ticks == 30) {
-			log_ticks = 0;
-			if (!stat(RUN "autorun.log", &st) && st.st_size > 65536)
-				worker("--trim", "", "");
+		now = monotonic_ms();
+		if (now >= audit) {
+			audit = (now-audit >= 10000 ? now : audit) + 10000;
+			events |= DRIVE_EVENT;
 		}
-		drive_tick(&drive);
+		if (now >= trim) {
+			struct stat st;
+			trim = (now-trim >= 30000 ? now : trim) + 30000;
+			if (s.fd[FILES].fd < 0 || s.fd[LINKS].fd < 0 || (!s.local && s.fd[USB].fd < 0)) {
+				subscribe(&s);
+				events |= RESCAN;
+			}
+			if (!stat(RUN "autorun.log", &st) && st.st_size > 65536) {
+				worker("--trim", "", "");
+				now = monotonic_ms();
+			}
+		}
+		if (s.fd[FILES].fd < 0 || s.fd[LINKS].fd < 0) events |= NET_POLL;
+		uint64_t net_due = network_step(now, events);
+		if ((events & DRIVE_EVENT) || now >= drive_due) {
+			drive_due = drive_step(&drive, now, events);
+			if ((s.fd[FILES].fd < 0 || (drive.last == LOCAL && !s.local)) &&
+			    drive_due > now + 1000)
+				drive_due = now + 1000;
+		}
+		now = monotonic_ms();
+		unsigned ms = earlier(10000, drive_due, now);
+		ms = earlier(ms, net_due, now);
+		ms = earlier(ms, audit, now);
+		ms = earlier(ms, trim, now);
+		/* Always deliver pending signals even under a permanently
+		 * readable inotify queue. ppoll can prefer ready descriptors. */
+		if (batches == 16) {
+			if (syscall(SYS_rt_sigprocmask, SIG_SETMASK, &normal_mask, NULL,
+				    sizeof(normal_mask)) || block_signals()) return 1;
+			if (stopping) break;
+			batches = 0;
+		}
+		int n = wait_events(&s, ms);
+		batches = n > 0 ? batches + 1 : 0;
+		if (n < 0 && errno != EINTR) return 1;
+		if (stopping) break;
+#ifdef BOOTSYNC_COUNT
+		count_wait();
+#endif
+		events = n > 0 ? collect(&s) : 0;
 	}
 	return 0;
 }

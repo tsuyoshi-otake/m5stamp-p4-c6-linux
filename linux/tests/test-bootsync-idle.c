@@ -72,10 +72,13 @@ int main(void)
 	put(TXPW_IFINDEX_PATH, "5\n");
 	put(TXPW_RUN_PATH, "11\n");
 	put(TXPW_DONE_PATH, "5 11\n");
+	uint64_t clock_ms = 0;
+	assert(network_step(clock_ms, NET_POLL) == 1000);
+	link_opens = 0;
 	for (int i = 0; i < 300; ++i) {
 		reap_network();
-		network_tick();
-		drive_tick(&d);
+		network_step(clock_ms += 1000, NET_POLL);
+		drive_step(&d, clock_ms, 0);
 	}
 	printf("300 idle ticks: waitpid=%u counter_stat=%u operstate_open=%u counter_open=%u\n",
 	       waits, counter_stats, link_opens, counter_opens);
@@ -85,11 +88,20 @@ int main(void)
 	/* An inactive radio with no applied power marker only needs the
 	 * scheduled C6 samples. A live link must still drop on the next tick. */
 	assert(!unlink(TXPW_DONE_PATH) && !unlink(TXPW_OPERSTATE_PATH));
-	network_tick();
+	network_step(clock_ms += 1000, NET_POLL);
 	assert(!link_up);
 	link_opens = 0;
-	for (int i = 0; i < 300; ++i) network_tick();
+	for (int i = 0; i < 300; ++i) network_step(clock_ms += 1000, NET_POLL);
 	printf("300 inactive ticks: operstate_open=%u\n", link_opens);
 	assert(link_opens == 30);
+
+	counter_opens = link_opens = 0;
+	for (int i=0; i<30; ++i) {
+		clock_ms = sample_at;
+		assert(network_step(clock_ms, 0) == clock_ms + 10000);
+		assert(drive_step(&d, clock_ms, 0) == clock_ms + 10000);
+	}
+	assert(udc_opens == 1 && counter_opens == 60 && link_opens == 30 && !waits);
+	puts("PASS: five minutes with event sources, 30 scheduled checks");
 	return 0;
 }

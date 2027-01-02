@@ -1816,6 +1816,9 @@ c68_fail_closed_after_linux() {
 	}
 	if $lab_profile; then
 		for expected in \
+			"CONFIG_INOTIFY_USER=y" \
+			"CONFIG_NET=y" \
+			"CONFIG_SYSFS=y" \
 			"CONFIG_USB_GADGET=y" \
 			"CONFIG_USB_F_MASS_STORAGE=m" \
 			"CONFIG_USB_MASS_STORAGE=m" \
@@ -2676,7 +2679,12 @@ fi
 # Buildroot applies kernel patches only at extract time.  A reused
 # linux-custom tree would silently keep the previous series when a patch is
 # added, removed or edited, so discard it whenever the staged series changes.
-kernel_patch_sum=$(cd "$patch_stage" && sha256sum -- * | sha256sum | cut -d' ' -f1)
+# Include the effective kernel fragment so a config-only change (such as
+# enabling inotify on Tab5) also invalidates a reused linux-custom tree.
+kernel_patch_sum=$(
+	{ sha256sum < "$kernel_config_fragment"; (cd "$patch_stage" && sha256sum -- *); } |
+		sha256sum | cut -d' ' -f1
+)
 kernel_patch_stamp="${br_output}/.kernel-patches.sha256"
 if [[ "$(cat "$kernel_patch_stamp" 2>/dev/null)" != "$kernel_patch_sum" ]]; then
 	make "${make_args[@]}" linux-dirclean

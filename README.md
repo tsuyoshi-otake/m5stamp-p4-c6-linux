@@ -536,6 +536,11 @@ and return to standby. Open sessions stay open without an idle timeout.
 [Emulator measurements](linux/tests/console-2027-01-02.md) show 476 KiB
 saved when all local consoles are waiting for input.
 
+**Event-driven bootsyncd.** In a [50-second idle test](linux/tests/bootsync-events-2027-01-02.md)
+with no WLAN interface, the monitor returned from its wait 6 times instead of 50.
+Resident process CPU time fell from 4.294 to 0.679 ms. The monitor used 36 KiB
+in both runs. Guest MemAvailable ended 20 KiB lower. Hardware checks are pending.
+
 **Native sysinfo.** With no WLAN interface, ten calls on the M3-lab
 emulator took **226.812 → 33.966 ms**. CPU time fell by **86.3%**
 and peak additional NOMMU process memory fell from **1,104 to 36 KiB**.

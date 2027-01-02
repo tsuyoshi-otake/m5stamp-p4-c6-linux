@@ -95,6 +95,10 @@ Wi-Fi の接続条件が異なる測定や `init=/bin/sh` の測定を混ぜな�
 Enter だけでもシェルが起動する。起動済みのシェルは `exit` で閉じるまで残る。
 [未操作時の測定と再接続テスト](linux/tests/console-2027-01-02.md)を参照。
 
+M3-lab の `bootsyncd` 変更時は [通知と待機の測定](linux/tests/bootsync-events-2027-01-02.md)
+に従い、待機解除回数、スイッチ数、全常駐 CPU、プールと MemAvailable を区別する。
+`BOOTSYNC_ZBB=1` は Zbb 対応を確認した環境だけで指定する。
+
 M3-lab の `sysinfo` は post-build で `/usr/lib/board/sysinfo` を指す。
 変更時は `sh linux/tests/test-sysinfo.sh` と[ゲスト試験](linux/tools/profile-sysinfo/README.md)を実行する。
 [比較表](linux/tests/sysinfo-2027-01-02.md)と同様、計時と追加ピークの測定を分ける。

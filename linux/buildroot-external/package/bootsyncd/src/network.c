@@ -4,13 +4,14 @@
  *
  * This deliberately performs no shell execution and allocates no heap.  The
  * daemon supplies network_request(), which may queue the requested S40network
- * action without making this once-per-second path block.
+ * action without making this event handler block.
  */
 #include "network.h"
 #include "watch-io.h"
 
 #include <ctype.h>
 #include <stdbool.h>
+#include <stdio.h> /* rename */
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -21,6 +22,7 @@
 #endif
 
 #define NETREQ_PATH ROOT "/run/.es-netreq"
+#define NETREQ_ACTIVE NETREQ_PATH ".active"
 #define C6_OBS_PATH ROOT "/proc/esp32_sdio_h2c_obs"
 #define C6_NET_LOCK_PATH ROOT "/run/.netapply.lock"
 #define C6_STOCK_LOCK_PATH ROOT "/run/.c6-stock-restore"
@@ -41,19 +43,16 @@
 /* Implemented by the bootsyncd owner.  args is space-separated or empty. */
 extern int network_request(const char *verb, const char *args);
 
-static unsigned int c6_ticks;
+enum { FALLBACK_MS = 1000, SAMPLE_MS = 10000 };
+static uint64_t sample_at, poll_at;
+static uint64_t c6_resume, ap_dhcp_retry, txpw_retry, sta_retry;
 static unsigned int c6_miss;
-static unsigned int c6_hold;
 static unsigned int c6_tries;
 static unsigned int ap_miss;
 static unsigned int ap_tries;
 static unsigned int ap_dhcp_miss;
-static unsigned int ap_dhcp_wait;
-static bool ap_dhcp_pending;
 static bool link_up;
 static unsigned int txpw_asks;
-static unsigned int txpw_wait;
-static unsigned int sta_wait;
 static unsigned int traffic_stall;
 static bool traffic_valid;
 static bool traffic_warned;
@@ -297,16 +296,15 @@ static void traffic_watch(void)
 	traffic_tx = tx_packets;
 }
 
-static void netreq_check(void)
+static void netreq_consume(void)
 {
 	char *verb;
 	char *args;
-	if (!is_file(NETREQ_PATH))
-		return;
-	if (!read_line(NETREQ_PATH, watch_line, sizeof(watch_line)))
+	if (!read_line(NETREQ_ACTIVE, watch_line, sizeof(watch_line)))
 		watch_line[0] = '\0';
-	/* The shell removes the request even when its read fails. */
-	unlink(NETREQ_PATH);
+	/* Do not replay this action on the next daemon start. */
+	if (unlink(NETREQ_ACTIVE))
+		return;
 
 	if (has_prefix(watch_line, "reload") ||
 	    has_prefix(watch_line, "restart")) {
@@ -329,6 +327,17 @@ static void netreq_check(void)
 	(void)network_request(verb, args);
 }
 
+/* Claim the current request before reading it. Unlinking the public path
+ * after a read could otherwise discard a replacement from another writer.
+ * Recover a claim interrupted by a daemon restart. */
+static void netreq_check(bool first)
+{
+	if (first && is_file(NETREQ_ACTIVE))
+		netreq_consume();
+	if (is_file(NETREQ_PATH) && !rename(NETREQ_PATH, NETREQ_ACTIVE))
+		netreq_consume();
+}
+
 static void txpw_tick(bool sample)
 {
 	char *done;
@@ -337,7 +346,7 @@ static void txpw_tick(bool sample)
 
 	/* While down there is no retry key left to invalidate. Only a new
 	 * success marker or a scheduled sample needs another sysfs read.
-	 * Once up, check every second, including during a recovery hold. */
+	 * Poll an active link during fallback even in a recovery hold. */
 	if (!sample && !link_up) {
 		have_done = is_file(TXPW_DONE_PATH);
 		if (!have_done)
@@ -358,7 +367,7 @@ static void txpw_tick(bool sample)
 	(void)write_text(TXPW_DONE_PATH, log_buffer);
 }
 
-static void ap_watch(void)
+static void ap_watch(uint64_t slot)
 {
 	struct reader in;
 
@@ -389,13 +398,10 @@ static void ap_watch(void)
 		return;
 	ap_miss = 0;
 	ap_tries++;
-	if (ap_tries <= 3)
-		c6_hold = 9;
-	else {
-		c6_hold = 59;
-		if (ap_tries == 4)
-			watch_log("SoftAP: three restarts did not help; one attempt in ten minutes from now on");
-	}
+	/* Skip nine or 59 complete ten-second samples. */
+	c6_resume = slot + (ap_tries <= 3 ? 10 : 60) * SAMPLE_MS;
+	if (ap_tries == 4)
+		watch_log("SoftAP: three restarts did not help; one attempt in ten minutes from now on");
 	watch_log("SoftAP did not start (status=AP_FAILED); asking S40network to restart the network");
 	(void)network_request("restart", "");
 }
@@ -403,35 +409,29 @@ static void ap_watch(void)
 /* A SoftAP can finish beaconing before udhcpd has reclaimed UDP/67 after a
  * C6 recovery.  Do not restart anything for that: after two existing healthy
  * C6 samples ask S40network to check the same AP under its apply lock. */
-static void ap_dhcp_watch(void)
+static void ap_dhcp_watch(uint64_t slot)
 {
 	if (strcmp(ap_status, "AP_DHCP_FAILED") != 0) {
 		ap_dhcp_miss = 0;
-		ap_dhcp_wait = 0;
-		ap_dhcp_pending = false;
+		ap_dhcp_retry = 0;
 		return;
 	}
-	if (ap_dhcp_pending) {
+	if (ap_dhcp_retry) {
 		/* A request is async. Once its lock has come and gone, allow a
 		 * later two-sample retry if DHCP remains unavailable. */
-		if (ap_dhcp_wait > 0) {
-			ap_dhcp_wait--;
+		if (slot < ap_dhcp_retry || is_dir(C6_NET_LOCK_PATH))
 			return;
-		}
-		if (is_dir(C6_NET_LOCK_PATH))
-			return;
-		ap_dhcp_pending = false;
+		ap_dhcp_retry = 0;
 	}
 	if (++ap_dhcp_miss < 2)
 		return;
 	ap_dhcp_miss = 0;
-	ap_dhcp_pending = true;
-	ap_dhcp_wait = 1;
+	ap_dhcp_retry = slot + 2 * SAMPLE_MS;
 	watch_log("SoftAP DHCP is still unavailable; asking S40network to verify it");
 	(void)network_request("apply", "ap_dhcp_status");
 }
 
-static void txpw_watch(void)
+static void txpw_watch(uint64_t slot)
 {
 	char *done;
 	char *applied;
@@ -461,16 +461,14 @@ static void txpw_watch(void)
 	if (strcmp(log_buffer, txpw_key) != 0) {
 		(void)format_text(txpw_key, sizeof(txpw_key), "%s", log_buffer);
 		txpw_asks = 0;
-		txpw_wait = 0;
+		txpw_retry = 0;
 	}
-	if (txpw_wait > 0) {
-		txpw_wait--;
+	if (slot < txpw_retry)
 		return;
-	}
 	if (txpw_asks >= 5)
 		return;
 	txpw_asks++;
-	txpw_wait = 2;
+	txpw_retry = slot + 3 * SAMPLE_MS;
 	(void)format_text(log_buffer, sizeof(log_buffer),
 			  "Wi-Fi link up (wlan0 ifindex %s); asking S40network for the TX power limit (%s dBm)",
 			  txpw_ifindex, txpw_run);
@@ -480,33 +478,24 @@ static void txpw_watch(void)
 	(void)network_request("apply", "wifi_txpower");
 }
 
-static void sta_watch(void)
+static void sta_watch(uint64_t slot)
 {
 	if (!is_file(STA_WAIT_PATH))
 		return;
 	if (!link_up) {
-		sta_wait = 0;
+		sta_retry = 0;
 		return;
 	}
-	if (sta_wait > 0) {
-		sta_wait--;
+	if (slot < sta_retry)
 		return;
-	}
-	sta_wait = 2;
+	sta_retry = slot + 3 * SAMPLE_MS;
 	(void)network_request("apply", "wifi_link");
 }
 
-static void c6_watch(void)
+static void c6_watch(uint64_t slot)
 {
-	++c6_ticks;
-	txpw_tick(c6_ticks == 10 && !c6_hold);
-	if (c6_ticks < 10)
+	if (slot < c6_resume)
 		return;
-	c6_ticks = 0;
-	if (c6_hold > 0) {
-		c6_hold--;
-		return;
-	}
 	if (is_dir(C6_STOCK_LOCK_PATH) || is_dir(C6_NET_LOCK_PATH)) {
 		traffic_valid = false;
 		return;
@@ -524,10 +513,10 @@ static void c6_watch(void)
 		c6_miss = 0;
 		c6_tries = 0;
 		traffic_watch();
-		ap_watch();
-		ap_dhcp_watch();
-		txpw_watch();
-		sta_watch();
+		ap_watch(slot);
+		ap_dhcp_watch(slot);
+		txpw_watch(slot);
+		sta_watch(slot);
 		return;
 	}
 	traffic_valid = false;
@@ -535,13 +524,10 @@ static void c6_watch(void)
 		return;
 	c6_miss = 0;
 	c6_tries++;
-	if (c6_tries <= 3)
-		c6_hold = 9;
-	else {
-		c6_hold = 59;
-		if (c6_tries == 4)
-			watch_log("C6 link: three re-inits did not help; one attempt in ten minutes from now on");
-	}
+	/* Skip nine or 59 complete ten-second samples. */
+	c6_resume = slot + (c6_tries <= 3 ? 10 : 60) * SAMPLE_MS;
+	if (c6_tries == 4)
+		watch_log("C6 link: three re-inits did not help; one attempt in ten minutes from now on");
 	(void)format_text(log_buffer, sizeof(log_buffer),
 			  "C6 link is dead (%s); asking S40network to re-initialise it",
 			  watch_line);
@@ -549,8 +535,30 @@ static void c6_watch(void)
 	(void)network_request("apply", "c6link");
 }
 
-void network_tick(void)
+uint64_t network_step(uint64_t now_ms, unsigned flags)
 {
-	netreq_check();
-	c6_watch();
+	bool first = !sample_at;
+	if (first)
+		sample_at = now_ms + SAMPLE_MS;
+	bool sample = now_ms >= sample_at;
+	bool poll = (flags & NET_POLL) && now_ms >= poll_at;
+
+	if (first || poll || sample || (flags & NET_REQUEST))
+		netreq_check(first);
+	if (first || poll || sample || (flags & NET_LINK))
+		txpw_tick(sample || (flags & NET_LINK));
+
+	/* Anchor to the previous deadline to avoid accumulating jitter. After
+	 * a long worker, take only one fresh sample, never a burst of misses. */
+	if (sample) {
+		uint64_t slot = now_ms - sample_at >= SAMPLE_MS ? now_ms : sample_at;
+		sample_at = slot + SAMPLE_MS;
+		c6_watch(slot);
+	}
+	if (!(flags & NET_POLL))
+		poll_at = 0;
+	else if (poll)
+		poll_at = (!poll_at || now_ms - poll_at >= FALLBACK_MS ?
+			   now_ms : poll_at) + FALLBACK_MS;
+	return poll_at && poll_at < sample_at ? poll_at : sample_at;
 }

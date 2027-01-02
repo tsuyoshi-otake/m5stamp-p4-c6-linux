@@ -4,9 +4,12 @@ BOOTSYNCD_SITE = $(BR2_EXTERNAL_STAMP_P4_PATH)/package/bootsyncd/src
 BOOTSYNCD_SITE_METHOD = local
 BOOTSYNCD_LICENSE = GPL-2.0-only
 
+# Opt in only for boards with verified Zbb support.
+BOOTSYNC_ZBB ?= 0
+
 define BOOTSYNCD_BUILD_CMDS
 	$(TARGET_CC) $(TARGET_CFLAGS) -D_GNU_SOURCE -std=gnu11 -Wall -Wextra -Werror \
-		-DBOOTSYNC_RV32 -Os -fPIC -ffreestanding -fno-stack-protector \
+		-DBOOTSYNC_RV32 -DBOOTSYNC_ZBB=$(BOOTSYNC_ZBB) -Os -fPIC -ffreestanding -fno-stack-protector \
 		-msmall-data-limit=0 -mno-relax -mcmodel=medany \
 		$(TARGET_LDFLAGS) -nostdlib -o $(@D)/bootsyncd $(@D)/start.S \
 		$(@D)/bootsyncd.c $(@D)/network.c -Wl,--start-group -lc -lgcc -Wl,--end-group

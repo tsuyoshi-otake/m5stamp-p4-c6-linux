@@ -83,10 +83,20 @@ static void expect_text(const char *path, const char *expected)
 		fail("unexpected file contents");
 }
 
+/* Cross a 32-bit millisecond wrap while testing the one-second fallback. */
+static uint64_t now = UINT32_MAX - 1500;
+
+static void tick(void)
+{
+	now += 1000;
+	if (network_step(now, NET_POLL) != now + 1000)
+		fail("unexpected fallback deadline");
+}
+
 static void ticks(unsigned int count)
 {
 	while (count-- > 0)
-		network_tick();
+		tick();
 }
 
 static int capture_logs(const char *path)
@@ -170,6 +180,84 @@ static void traffic_test(void)
 		fail("traffic watch requested a network action");
 }
 
+/* Called immediately after a sample. Real notifications must not advance
+ * the health clock, even while a request and a link change coincide. */
+static void event_test(void)
+{
+	const unsigned both = NET_LINK | NET_REQUEST;
+	const char *req = ROOT "/run/.es-netreq";
+	const char *tmp = ROOT "/run/.tmp";
+	const char *done = ROOT "/run/wifi-txpower.done";
+	const char *state = ROOT "/sys/class/net/wlan0/operstate";
+	unsigned at = request_count;
+
+	if (network_step(now, 0) != now + 10000)
+		fail("polling did not stop");
+	write_text(tmp, "stop\n");
+	if (rename(tmp, req))
+		fail("publish by rename");
+	write_text(done, "5 11\n");
+	write_text(state, "down\n");
+	if (network_step(now + 1, both) != now + 10000)
+		fail("event moved deadline");
+	expect_text(done, "- 11\n");
+	expect_request(at++, "stop", "");
+	write_text(state, "up\n");
+	for (unsigned i = 2; i < 10000; i += 13) {
+		if (network_step(now + i, both) != now + 10000)
+			fail("notification storm moved deadline");
+	}
+	if (request_count != at)
+		fail("early or repeated action on notification");
+	/* No notification. The ten-second reconciliation also picks up
+	 * a renamed request, while the healthy sample sees a reconnect. */
+	write_text(tmp, "apply wifi_link\n");
+	if (rename(tmp, req))
+		fail("publish without notification");
+	now += 10000;
+	if (network_step(now + 3, 0) != now + 10000)
+		fail("late wake shifted future samples");
+	expect_request(at++, "apply", "wifi_link");
+	expect_request(at++, "apply", "wifi_txpower");
+	for (unsigned i = 100; i < 30000; i += 100)
+		network_step(now + i, both);
+	if (request_count != at)
+		fail("early TX-power retry");
+	now += 30000;
+	network_step(now, both);
+	expect_request(at++, "apply", "wifi_txpower");
+
+	/* One delayed callback cannot synthesize two C6 misses. Subsequent
+	 * retries require two real samples beyond the 9/59-slot hold. */
+	write_text(ROOT "/proc/esp32_sdio_h2c_obs", "status=bad\n");
+	now += 45000;
+	if (network_step(now, 0) != now + 10000 || request_count != at)
+		fail("late tick counted stale health samples");
+	for (unsigned retry = 0; retry < 5; retry++) {
+		unsigned delay = retry == 0 ? 10000 : retry < 4 ? 110000 : 610000;
+		for (unsigned i = 0; i < delay; i += 500)
+			network_step(now + i, both);
+		if (request_count != at)
+			fail("C6 hold shortened by events");
+		now += delay;
+		if (network_step(now, both) != now + 10000)
+			fail("C6 monitoring starved by events");
+		expect_request(at++, "apply", "c6link");
+	}
+	if (request_count != at)
+		fail("unexpected extra recovery");
+
+	/* Loss of either event source immediately restores polling. */
+	if (network_step(now + 17, NET_POLL) != now + 1017)
+		fail("fallback did not restart");
+	write_text(req, "reload\n");
+	if (network_step(now + 1016, NET_POLL) != now + 1017 || request_count != at)
+		fail("poll before deadline");
+	if (network_step(now + 1018, NET_POLL) != now + 2017)
+		fail("fallback drift");
+	expect_request(at, "restart", "");
+}
+
 int main(void)
 {
 	char path[256];
@@ -184,15 +272,26 @@ int main(void)
 	(void)snprintf(path, sizeof(path), "%s/sys/class/net/wlan0", ROOT); make_dir(path);
 
 	(void)snprintf(path, sizeof(path), "%s/run/.es-netreq", ROOT);
+	/* A crash between claim and read can leave a second request queued. */
+	write_text(ROOT "/run/.es-netreq.active", "stop\n");
+	write_text(path, "start\n");
+	if (network_step(now, NET_POLL) != now + 1000)
+		fail("initial fallback deadline");
+	expect_request(0, "stop", "");
+	expect_request(1, "start", "");
+	if (request_count != 2 || !access(path, F_OK) ||
+	    !access(ROOT "/run/.es-netreq.active", F_OK))
+		fail("queued request replay");
+	request_count = 0;
 	write_text(path, "unknown value\n");
-	network_tick();
+	tick();
 	if (request_count != 0 || access(path, F_OK) == 0)
 		fail("unknown request was not discarded");
 	write_text(path, "apply wifi_txpower\n");
-	network_tick();
+	tick();
 	expect_request(0, "apply", "wifi_txpower");
 	write_text(path, "reload ignored\n");
-	network_tick();
+	tick();
 	expect_request(1, "restart", "");
 
 	(void)snprintf(path, sizeof(path), "%s/proc/esp32_sdio_h2c_obs", ROOT);
@@ -211,16 +310,16 @@ int main(void)
 	write_text(path, "status=ok\n");
 	/* A success written while still down must be invalidated within one
 	 * tick even while C6 recovery is on hold. */
-	network_tick();
+	tick();
 	write_text(ROOT "/run/wifi-txpower.done", "5 11\n");
-	network_tick();
+	tick();
 	expect_text(ROOT "/run/wifi-txpower.done", "- 11\n");
 	if (unlink(ROOT "/run/wifi-txpower.done"))
 		fail("remove marker during recovery");
 	ticks(107);
 	if (request_count != 3)
 		fail("early recovery during hold");
-	network_tick(); /* Nine hold samples, then two healthy AP samples. */
+	tick(); /* Nine hold samples, then two healthy AP samples. */
 	expect_request(3, "restart", "");
 
 	/* A DHCP-only AP failure is checked after two healthy C6 samples. It does
@@ -254,7 +353,7 @@ int main(void)
 
 	(void)snprintf(path, sizeof(path), "%s/sys/class/net/wlan0/operstate", ROOT);
 	write_text(path, "down\n");
-	network_tick();
+	tick();
 	(void)snprintf(path, sizeof(path), "%s/run/wifi-txpower.done", ROOT);
 	expect_text(path, "- 11\n");
 
@@ -264,7 +363,7 @@ int main(void)
 	write_text(ROOT "/run/wifi-txpower.done", "5 11\n");
 	if (unlink(ROOT "/sys/class/net/wlan0/operstate"))
 		fail("remove operstate");
-	network_tick();
+	tick();
 	expect_text(ROOT "/run/wifi-txpower.done", "- 11\n");
 	write_text(ROOT "/sys/class/net/wlan0/operstate", "up\n");
 	ticks(8); /* Two single-tick disconnects since the last multiple of ten. */
@@ -277,15 +376,16 @@ int main(void)
 	if (unlink(ROOT "/run/wifi-txpower.done"))
 		fail("remove marker before retry");
 	write_text(ROOT "/sys/class/net/wlan0/operstate", "down\n");
-	network_tick();
+	tick();
 	write_text(ROOT "/sys/class/net/wlan0/operstate", "up\n");
 	ticks(8);
 	if (request_count != 8)
 		fail("early TX power retry");
-	network_tick();
+	tick();
 	expect_request(8, "apply", "wifi_txpower");
 	if (request_count != 9)
 		fail("unexpected TX power retry count");
-	puts("PASS: bootsync network watches");
+	event_test();
+	puts("PASS: bootsync network watches, deadlines and fallback");
 	return 0;
 }

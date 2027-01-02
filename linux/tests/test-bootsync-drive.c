@@ -16,13 +16,27 @@ static int test_statfs(int fd, struct statfs *fs)
 	return 0;
 }
 #define fstatfs test_statfs
+#include <stdint.h>
+static uint64_t now;
+static uint64_t test_clock(void) { return now; }
+#define drive_clock test_clock
 #define ROOT "board"
 #define main supervisor_main
 #include "../buildroot-external/package/bootsyncd/src/bootsyncd.c"
 #undef main
 #undef fstatfs
 
-void network_tick(void) {}
+uint64_t network_step(uint64_t ms, unsigned flags)
+{
+	(void)flags;
+	return ms + 10000;
+}
+
+static void step(struct drive *d)
+{
+	now += 1000;
+	drive_step(d, now, 0);
+}
 
 static void put(const char *p, const char *s)
 {
@@ -44,7 +58,7 @@ static int calls(void)
 
 static void ticks(struct drive *d, int count)
 {
-	while (count--) drive_tick(d);
+	while (count--) step(d);
 }
 
 static void check_sysfs(void)
@@ -71,8 +85,39 @@ static void check_sysfs(void)
 	mock_sysfs = 0;
 }
 
+static void check_events(void)
+{
+	struct sources s = { .fd = { {-1, POLLIN, 0}, {-1, POLLIN, 0}, {-1, POLLPRI, 0} } };
+	int pair[2];
+	assert(!pipe(pair));
+	s.fd[FILES].fd = pair[0];
+	struct inotify_event e = {.wd = -1, .mask = IN_Q_OVERFLOW};
+	assert(write(pair[1], &e, sizeof(e)) == sizeof(e));
+	s.fd[FILES].revents = POLLIN;
+	assert(collect(&s) == (RESCAN | IMAGE_WRITE));
+	e.mask = IN_IGNORED;
+	assert(write(pair[1], &e, sizeof(e)) == sizeof(e));
+	s.fd[FILES].revents = POLLIN;
+	assert(collect(&s) == RESCAN && s.fd[FILES].fd < 0);
+	close(pair[1]);
+
+	/* A sysfs change signals both PRI and ERR. Rearm by reading offset 0.
+	 * A broken attribute must be dropped rather than polled in a loop. */
+	put(EVENT_SEQ, "4294967295\n");
+	s.fd[USB].fd = open(EVENT_SEQ, O_RDONLY);
+	assert(s.fd[USB].fd >= 0);
+	s.fd[USB].revents = POLLPRI | POLLERR;
+	assert(collect(&s) == DRIVE_EVENT && s.fd[USB].fd >= 0);
+	assert(!collect(&s));
+	put(EVENT_SEQ, "x\n");
+	s.fd[USB].revents = POLLPRI;
+	assert(collect(&s) == RESCAN && s.fd[USB].fd < 0);
+	assert(!unlink(EVENT_SEQ));
+}
+
 int main(void)
 {
+	check_events();
 	check_sysfs();
 	struct drive d = {.seen = "0:0"};
 	struct stat st;
@@ -108,7 +153,7 @@ int main(void)
 	assert(!rename("new-request", RUN ".boot-request"));
 	ticks(&d, 3);
 	assert(!calls());
-	drive_tick(&d);
+	step(&d);
 	assert(calls() == 1 && access(PENDING, F_OK));
 	char first[80];
 	assert(line("calls", first, sizeof(first)) > 0);
@@ -124,7 +169,7 @@ int main(void)
 	ticks(&d, 2);
 	assert(calls() == 3);
 	assert(!unlink("fail"));
-	drive_tick(&d);
+	step(&d);
 	assert(calls() == 4 && access(PENDING, F_OK));
 
 	put("fail", "");
@@ -132,9 +177,14 @@ int main(void)
 	ticks(&d, 80);
 	assert(calls() == 8 && !access(PENDING, F_OK));
 	assert(!unlink("fail"));
-	d.pending = 1;
-	d.attempts = 0;
-	d.quiet = 0;
+	/* Crash after the retry limit. Restore the pending generation, even
+	 * when .boot-done and the image mtime have not moved. */
+	put(RUN ".boot-done", "6:2\n");
+	put(RUN ".bootsync-seen", "");
+	d = (struct drive){0};
+	init_drive(&d);
+	assert(d.pending && !strcmp(d.seen, "6:2"));
+	drive_step(&d, now, RESCAN);
 	ticks(&d, 3);
 	assert(calls() == 9 && access(PENDING, F_OK));
 
@@ -156,12 +206,12 @@ int main(void)
 	assert(calls() == 9);
 	put(lun, "");
 	put("offline", "");
-	drive_tick(&d);
+	step(&d);
 	assert(calls() == 11);
 	ticks(&d, 3);
 	assert(calls() == 11);
 	assert(!unlink("offline"));
-	drive_tick(&d);
+	step(&d);
 	assert(calls() == 12);
 	put(lun, IMAGE "\n");
 	put(SEQ, "8\n");
@@ -184,6 +234,58 @@ int main(void)
 	reap_network();
 	assert(!network_active);
 	assert(waitpid(child.si_pid, NULL, WNOHANG) == -1 && errno == ECHILD);
+	/* Repeated notifications are not seconds. Preserve a sub-second
+	 * change and a rename whose mtime matches the previous inode. */
+	put(lun, IMAGE "\n");
+	put(SEQ, "10\n");
+	assert(drive_step(&d, now, DRIVE_EVENT) == now + 3000);
+	for (int n=0; n<250; n++) drive_step(&d, now+n, RESCAN);
+	now += 2999;
+	assert(calls() == 13);
+	/* A queued modify with the same completed USB write sequence
+	 * is only a hint. Without write_seq even a same-second write counts. */
+	assert(drive_step(&d, now, IMAGE_WRITE) == now + 1);
+	assert(!unlink(SEQ));
+	put(SEQ, "12\n");
+	assert(drive_step(&d, now-2900, DRIVE_EVENT) == now + 3000);
+	now += 2999;
+	drive_step(&d, now, 0);
+	assert(calls() == 13);
+	drive_step(&d, ++now, 0);
+	assert(calls() == 14 && !d.pending);
+	put("swap", "new image");
+	assert(!rename("swap", IMAGE));
+	drive_step(&d, now, RESCAN);
+	assert(d.pending);
+	put("fail", "");
+	now += 3000;
+	for (unsigned retry=1; retry<=4; retry*=2) {
+		uint64_t deadline = drive_step(&d, now, 0);
+		assert(deadline == now + retry * 1000);
+		int saved = calls();
+		for (unsigned offset=0; offset<retry*1000; offset+=41)
+			drive_step(&d, now+offset, RESCAN);
+		assert(calls() == saved);
+		now = deadline;
+	}
+	assert(!unlink("fail"));
+	drive_step(&d, now, 0);
+	assert(calls() == 18 && !d.pending);
+
+	/* A missed event recovered by a periodic audit. The ejection
+	 * before settle acts immediately and only returns the drive once. */
+	assert(!unlink(RESERVE "/ready"));
+	assert(!unlink(RESERVE "/pid"));
+	assert(!rmdir(RESERVE));
+	put(SEQ, "14\n");
+	drive_step(&d, now, 0);
+	assert(d.pending);
+	put(lun, "");
+	drive_step(&d, ++now, DRIVE_EVENT);
+	assert(calls() == 20 && !d.pending && d.returned);
+	put(lun, IMAGE "\n");
+	drive_step(&d, ++now, DRIVE_EVENT);
+	assert(calls() == 20);
 	puts("PASS: native boot drive monitor");
 	return 0;
 }
