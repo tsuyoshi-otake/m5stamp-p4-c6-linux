@@ -16,6 +16,7 @@ extern int tty_ioctl(int, unsigned, struct termios *);
 extern int tty_write(int, const char *, unsigned);
 extern int tty_execve(const char *, char *const *, char *const *);
 extern int tty_ppoll(struct pollfd *, int, void *, void *, int);
+extern int tty_probe(int, const char *, int);
 extern int tty_delay(int, int, const long long *, void *);
 static int wait_key(struct pollfd *fd)
 {
@@ -93,6 +94,20 @@ int main(int argc, char **argv, char **envp)
 	(void)argc;
 	(void)argv;
 	wait_for_input();
+#ifdef CONSOLE_RV32
+	/* Only local consoles opt in. Run the same login profile once, then
+	 * replace hush. The marker is in RAM and disappears on reboot. */
+	if (!tty_probe(-100, "/run/m5sh", 0)) {
+		char *script = "PS1='# '; export PS1; . /etc/profile; exec /usr/bin/m5sh";
+#ifdef M5SH_BENCH
+		if (!tty_probe(-100, "/run/m5sh-c", 0))
+			script = "PS1='# '; export PS1; . /etc/profile; exec /usr/bin/m5sh-c";
+#endif
+		char *login[] = {"sh", "-c", script, 0};
+		if (!tty_probe(-100, "/usr/bin/m5sh", 1))
+			tty_execve(CONSOLE_SHELL, login, envp);
+	}
+#endif
 	tty_execve(CONSOLE_SHELL, shell, envp);
 	message(2, error, sizeof(error) - 1);
 	backoff(); /* Avoid a tight init respawn loop on low memory. */

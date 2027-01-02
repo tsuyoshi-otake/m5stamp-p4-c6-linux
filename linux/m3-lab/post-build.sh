@@ -245,7 +245,7 @@ if [ -x "${FLTHDR}" ]; then
 	for bin in usr/lib/board/bootsyncd usr/lib/board/link-txpower usr/lib/board/c6-recover \
 		usr/lib/board/init usr/lib/board/inetd usr/lib/board/syslogd \
 		usr/lib/board/udhcpc usr/lib/board/udhcpd usr/lib/board/lease-apply \
-		usr/sbin/respawn usr/sbin/console-wait usr/sbin/mdnsd usr/sbin/run-system \
+		usr/sbin/respawn usr/sbin/console-wait usr/bin/m5sh usr/sbin/mdnsd usr/sbin/run-system \
 		usr/bin/wifi-qr usr/bin/touch-dots usr/bin/m5-key \
 		usr/bin/hci-scan usr/bin/hci-adv \
 		usr/bin/ble-kbd \

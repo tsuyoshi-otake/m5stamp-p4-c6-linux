@@ -5,3 +5,5 @@ config BR2_PACKAGE_RESPAWN
 	  Waits for child exits or stop requests without polling or
 	  loading a private copy of the C runtime on NOMMU.
 	  Starts local login shells on the first input to each terminal.
+	  Includes an optional bounded interactive shell. Local consoles
+	  select it with /run/m5sh. Scripts and SSH retain /bin/sh.

@@ -33,3 +33,4 @@ raw ppoll, __NR_ppoll_time64
 raw write, __NR_write
 raw execve, __NR_execve
 raw delay, __NR_clock_nanosleep_time64
+raw probe, __NR_faccessat

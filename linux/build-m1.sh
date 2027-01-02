@@ -2257,7 +2257,7 @@ profile_fail_closed_after_rootfs() {
 				exit 1
 			fi
 			for required in "${target}/usr/lib/board/network-init" "${target}/usr/lib/board/c6-recover" \
-				"${target}/usr/lib/board/lease-apply"; do
+				"${target}/usr/lib/board/lease-apply" "${target}/usr/bin/m5sh"; do
 				if [[ ! -x "$required" || "$(head -c 4 "$required")" != bFLT ]]; then
 					echo "m3-lab rootfs check failed: missing native executable: ${required}" >&2
 					exit 1
@@ -2642,6 +2642,8 @@ fi
 if $lab_profile; then
 	# start.S and watch-io.h live outside lab-services' package checksum.
 	make "${make_args[@]}" lab-services-dirclean
+	# Rebuild the local shell even when only the ISA selector changed.
+	make "${make_args[@]}" respawn-dirclean
 fi
 if $ssh_profile; then
 	# Dropbear's localoptions header is appended during its extract hook.  A
