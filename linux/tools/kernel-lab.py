@@ -9,6 +9,8 @@ import subprocess
 
 # A group may have only one active setting.
 GROUPS = [
+    {'dce': dict(LD_DEAD_CODE_DATA_ELIMINATION='y')},
+    {'loop2': dict(BLK_DEV_LOOP='y', BLK_DEV_LOOP_MIN_COUNT='2')},
     {f'log{n}': {'LOG_BUF_SHIFT': str(n)} for n in range(14, 18)},
     {'fixed': dict(PHYS_RAM_BASE_FIXED='y', PHYS_RAM_BASE='0x48000000', RELOCATABLE='n')},
     {'idle': dict(HZ_PERIODIC='n', NO_HZ_IDLE='y', HZ_250='y')},
