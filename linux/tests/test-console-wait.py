@@ -115,13 +115,24 @@ class ConsoleWait(unittest.TestCase):
         self.assertIn(b"login ", result.stdout)
         self.assertNotIn(b"M5 console ready", result.stdout + result.stderr)
 
+    def test_native_init(self):
+        # Use the actual init event loop with two real PTYs. The only
+        # executable allowed in a vfork child is the private test stub.
+        pkg = PACKAGE.parent
+        with tempfile.TemporaryDirectory() as cwd:
+            cmd = ["cc", "-std=gnu11", "-D_GNU_SOURCE", "-Os", "-Wall", "-Wextra", "-Werror",
+                   "-I", pkg / "bootsyncd/src", "-I", pkg / "lab-services/src",
+                   LINUX / "tests/test-init-console.c", "-o", "init-pty"]
+            subprocess.run(cmd, cwd=cwd, check=True)
+            subprocess.run(["./init-pty"], cwd=cwd, check=True, timeout=30)
+
     def test_lab_overlays_and_build(self):
         for suffix in ("", "-tab5"):
             tab = LINUX / f"m3-lab/rootfs-overlay{suffix}/etc/inittab"
             consoles = [line for line in tab.read_text().splitlines() if line.startswith("tty")]
-            expected = ["ttyGS1::askfirst:-/usr/sbin/console-wait"]
+            expected = ["ttyGS1::askfirst:-/bin/sh"]
             if suffix:
-                expected.append("tty1::respawn:-/usr/sbin/console-wait")
+                expected.append("tty1::askfirst:-/bin/sh")
             self.assertEqual(consoles, expected)
         for path in (PACKAGE / "respawn.mk", LINUX / "build-m1.sh", LINUX / "m3-lab/post-build.sh"):
             self.assertIn("usr/sbin/console-wait", path.read_text(), path)

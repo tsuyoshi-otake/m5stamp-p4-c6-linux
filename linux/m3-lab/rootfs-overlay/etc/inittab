@@ -1,7 +1,7 @@
 ::sysinit:/etc/init.d/rcS
 # USB-C/COM10 is the interactive lab console; UART0 remains the recovery fixture.
-# Keep the controlling tty and defer the login shell until input arrives.
-ttyGS1::askfirst:-/usr/sbin/console-wait
+# PID 1 waits without a controlling tty. A child acquires it on input.
+ttyGS1::askfirst:-/bin/sh
 # Supervised daemons (#29): init restarts them if they exit.
 ::respawn:/usr/sbin/bootsyncd
 ::respawn:/usr/sbin/mdnsd -i wlan0

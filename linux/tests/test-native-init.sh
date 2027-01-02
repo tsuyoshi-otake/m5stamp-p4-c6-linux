@@ -103,9 +103,14 @@ static void check_board(const char *path, int panel)
 		if (!supervised(j)) continue;
 		if (!*j->tty) ++daemons;
 		else if (!strcmp(j->tty, "/dev/ttyGS1") && j->action == ASKFIRST) ++serial;
-		else if (!strcmp(j->tty, "/dev/tty1") && j->action == RESPAWN) ++lcd;
+		else if (!strcmp(j->tty, "/dev/tty1") && j->action == ASKFIRST) ++lcd;
 	}
 	assert(serial == 1 && lcd == panel && daemons == 2 && drain == 1);
+	assert(t.nc == (unsigned)(serial + lcd));
+	for (unsigned n = 0; n < t.nc; ++n) {
+		assert(local_login(t.jobs + t.consoles[n].index));
+		assert(t.consoles[n].fd == -1 && !t.consoles[n].retry);
+	}
 	assert(!strcmp(t.jobs[panel ? 2 : 0].command, "/etc/init.d/rcS"));
 }
 
@@ -182,12 +187,12 @@ static void listener_test(void)
 	refresh_ssh();
 	supervise_ssh();
 	assert(!ssh.pid && ssh.retry == due);
-	assert(wait_jobs(start + 20, 0) < 0 && errno == EAGAIN);
+	assert(wait_jobs(&t, start + 20, 0) < 0 && errno == EAGAIN);
 	assert(!supervise(&t));
 	await_exit(&t, 1);
 	supervise_ssh();
 	assert(!ssh.pid && ssh.retry == due);
-	while (now_ms() < due) assert(wait_jobs(0, 0) < 0 && errno == EAGAIN);
+	while (now_ms() < due) assert(wait_jobs(&t, 0, 0) < 0 && errno == EAGAIN);
 	supervise_ssh();
 	listener_ready("/etc/inetd.conf");
 	assert(!ssh.retry);

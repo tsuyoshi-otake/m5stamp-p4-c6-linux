@@ -6,6 +6,7 @@
 #include <linux/reboot.h>
 #include <signal.h>
 #include <stdint.h>
+#include <poll.h>
 #include <sys/stat.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
@@ -21,8 +22,32 @@ struct job {
 	enum action action;
 	pid_t pid;
 };
-enum { MAX_JOBS = 20, MAX_ARGS = 16 };
-struct table { unsigned n; struct job jobs[MAX_JOBS]; };
+enum { MAX_JOBS = 20, MAX_ARGS = 16, CONSOLES = 2 };
+struct console {
+	int fd;
+	unsigned index;
+	uint64_t retry;
+	struct termios saved;
+};
+struct table {
+	unsigned n, nc;
+	struct job jobs[MAX_JOBS];
+	struct console consoles[CONSOLES];
+};
+_Static_assert(sizeof(struct table) * 2 <= 11000, "reserve stack for parsing and signals");
+
+static int local_login(const struct job *j)
+{
+	return j->action == ASKFIRST && *j->tty && !strcmp(j->command, "-/bin/sh");
+}
+
+static void disarm(struct console *c)
+{
+	if (c->fd < 0) return;
+	ioctl(c->fd, TCSETS, &c->saved);
+	close(c->fd);
+	c->fd = -1;
+}
 
 /* Inittab is read only at boot and on SIGHUP. Reject a bad replacement
  * intact, before signalling any old workers. */
@@ -66,7 +91,7 @@ static int load(struct table *t, const char *file)
 {
 	struct reader in;
 	char buf[320];
-	t->n = 0;
+	t->n = t->nc = 0;
 	if (reader_open(&in, file)) return -1;
 	int bad = 0;
 	for (;;) {
@@ -86,6 +111,13 @@ static int load(struct table *t, const char *file)
 			bad = 1;
 			break;
 		}
+		struct job *j = t->jobs + t->n;
+		if (local_login(j)) {
+			for (unsigned i = 0; i < t->nc; ++i)
+				if (!strcmp(t->jobs[t->consoles[i].index].tty, j->tty)) bad = 1;
+			if (bad || t->nc == CONSOLES) { bad = 1; break; }
+			t->consoles[t->nc++] = (struct console){.fd = -1, .index = t->n};
+		}
 		++t->n;
 	}
 	reader_close(&in);
@@ -94,7 +126,7 @@ static int load(struct table *t, const char *file)
 
 static int supervised(const struct job *j)
 {
-	/* console-wait handles askfirst after exec, never block in vfork. */
+	/* Keep the old helper as an explicit inittab rollback option. */
 	return j->action == RESPAWN || j->action == ASKFIRST;
 }
 
@@ -116,6 +148,23 @@ static int reload(struct table *t, const char *file)
 		}
 		if (k == next.n) kill(old->pid, SIGTERM);
 	}
+	/* Preserve a pending first key and the original attributes across
+	 * SIGHUP, even if the order of the two entries changed. */
+	for (unsigned i = 0; i < t->nc; ++i) {
+		struct console *old = t->consoles + i;
+		for (unsigned k = 0; k < next.nc; ++k) {
+			struct console *c = next.consoles + k;
+			unsigned index = c->index;
+			if (strcmp(t->jobs[old->index].tty, next.jobs[index].tty)) continue;
+			*c = *old;
+			c->index = index;
+			old->fd = -1;
+			break;
+		}
+		disarm(old);
+	}
+	t->nc = next.nc;
+	memcpy(t->consoles, next.consoles, t->nc * sizeof(struct console));
 	t->n = next.n;
 	memcpy(t->jobs, next.jobs, t->n * sizeof(struct job));
 	return 0;
@@ -176,6 +225,48 @@ static int wait_signal(mask_t mask, const long long *timeout)
 #endif
 }
 
+/* CONFIG_SIGNALFD is off on these kernels. Keep the managed signals blocked
+ * outside ppoll, and block the same set inside each handler. Never lose an
+ * exit between waitpid and sleeping, or a second signal delivered together. */
+static volatile sig_atomic_t pending;
+
+static void remember(int sig) { pending |= (sig_atomic_t)EVENT(sig); }
+
+static int catch_events(void)
+{
+#ifdef BOOTSYNC_RV32
+	const struct {
+		void (*handler)(int);
+		unsigned long flags;
+		mask_t mask;
+	} act = {remember, SA_NOCLDSTOP, EVENTS};
+#else
+	struct sigaction act = {.sa_handler = remember, .sa_flags = SA_NOCLDSTOP};
+	sigfillset(&act.sa_mask);
+#endif
+	for (int sig = 1; sig <= 31; ++sig) {
+		if (!(EVENTS & EVENT(sig))) continue;
+#ifdef BOOTSYNC_RV32
+		if (syscall(SYS_rt_sigaction, sig, &act, NULL, sizeof(mask_t))) return -1;
+#else
+		if (sigaction(sig, &act, NULL)) return -1;
+#endif
+	}
+	return 0;
+}
+
+static int take_signal(void)
+{
+	for (int sig = 1; sig <= 31; ++sig) {
+		if (pending & EVENT(sig)) {
+			pending &= ~(sig_atomic_t)EVENT(sig);
+			return sig;
+		}
+	}
+	errno = EINTR;
+	return -1;
+}
+
 static char *env[32];
 
 static void environment(char **in)
@@ -217,6 +308,11 @@ static void execute(const struct job *j)
 		if (fd > 2) close(fd);
 		if (*command == '-') ioctl(0, TIOCSCTTY, 0);
 		sane_terminal();
+	}
+	if (local_login(j) && !syscall(SYS_faccessat, AT_FDCWD, "/run/m5sh", F_OK) &&
+	    !syscall(SYS_faccessat, AT_FDCWD, "/usr/bin/m5sh", X_OK)) {
+		char *login[] = {"sh", "-c", "PS1='# '; export PS1; . /etc/profile; exec /usr/bin/m5sh", NULL};
+		execve("/bin/sh", login, env);
 	}
 	execve(command + (*command == '-'), args, env);
 }
@@ -329,17 +425,84 @@ static void supervise_ssh(void)
 	ssh.retry = ssh.pid > 0 ? 0 : now_ms() + 2000;
 }
 
-/* Sleep indefinitely when healthy. A failed listener must not delay
- * another job, nor can an unrelated SIGCHLD shorten either backoff. */
-static int wait_jobs(uint64_t normal, int paused)
+/* Only the child can acquire a controlling tty. A waiting descriptor must
+ * never reach any child after exec. Do not read or flush the input queue. */
+static int arm_console(struct console *c, const char *tty)
 {
-	if (paused || (!normal && !ssh.retry)) return wait_signal(EVENTS, NULL);
-	uint64_t due = normal;
-	if (!due || (ssh.retry && ssh.retry < due)) due = ssh.retry;
-	uint64_t now = now_ms();
+	int fd = open(tty, O_RDWR | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+	if (fd < 0) return -1;
+	if (ioctl(fd, TCGETS, &c->saved)) goto bad;
+	struct termios raw = c->saved;
+	raw.c_lflag &= ~(ICANON | ECHO | ECHONL | ISIG);
+	raw.c_cc[VMIN] = 1;
+	raw.c_cc[VTIME] = 0;
+	if (ioctl(fd, TCSETS, &raw)) goto bad;
+	c->fd = fd;
+	write_all(fd, "\nM5 console ready - type a command or press Enter\n");
+	return 0;
+bad:
+	close(fd);
+	return -1;
+}
+
+static void earlier(uint64_t *due, uint64_t candidate)
+{
+	if (candidate && (!*due || candidate < *due)) *due = candidate;
+}
+
+/* Each failed tty has its own retry deadline. Neither a missing tty nor a
+ * failing shell may delay respawning a system service or another console. */
+static int wait_jobs(struct table *t, uint64_t due, int paused)
+{
+	if (pending) return take_signal();
+	if (paused) return wait_signal(EVENTS, NULL);
+	earlier(&due, ssh.retry);
+	struct pollfd fds[CONSOLES];
+	int active = 0;
+	for (unsigned i = 0; i < t->nc; ++i) {
+		struct console *c = t->consoles + i;
+		struct job *j = t->jobs + c->index;
+		if (c->fd < 0 && !j->pid) {
+			if (!c->retry || now_ms() >= c->retry)
+				c->retry = arm_console(c, j->tty) ? now_ms() + 1000 : 0;
+			earlier(&due, c->retry);
+		}
+		fds[i] = (struct pollfd){ .fd = c->fd, .events = POLLIN };
+		active |= c->fd >= 0;
+	}
+	uint64_t now = due ? now_ms() : 0;
 	unsigned left = due > now ? (unsigned)(due - now) : 0;
-	const long long timeout[2] = {left / 1000, (left % 1000) * 1000000};
-	return wait_signal(EVENTS, timeout);
+	long long timeout[2] = {left / 1000, (left % 1000) * 1000000};
+	if (!active) return wait_signal(EVENTS, due ? timeout : NULL);
+	const mask_t unblocked = 0;
+#ifdef BOOTSYNC_RV32
+	int rc = syscall(SYS_ppoll_time64, fds, t->nc, due ? timeout : NULL,
+			 &unblocked, sizeof(unblocked));
+#else
+	int rc = syscall(SYS_ppoll, fds, t->nc, due ? timeout : NULL,
+			 &unblocked, sizeof(unblocked));
+#endif
+	if (pending) return take_signal();
+	if (rc < 0) return rc;
+	for (unsigned i = 0; i < t->nc; ++i) {
+		int events = fds[i].revents;
+		if (!events) continue;
+		struct console *c = t->consoles + i;
+		struct job *j = t->jobs + c->index;
+		/* Keep the parent descriptor open until the child opens the
+		 * tty and execs. Last close can discard queued USB input. */
+		if (!ioctl(c->fd, TCSETS, &c->saved) && (events & POLLIN) &&
+		    !(events & (POLLERR | POLLHUP | POLLNVAL)))
+			j->pid = start(j);
+		close(c->fd);
+		c->fd = -1;
+		if (j->pid <= 0) {
+			j->pid = 0;
+			c->retry = now_ms() + 1000;
+		}
+	}
+	errno = EAGAIN;
+	return -1;
 }
 
 static int reap(struct table *t)
@@ -358,7 +521,11 @@ static int reap(struct table *t)
 		for (unsigned i = 0; i < t->n; ++i) {
 			if (t->jobs[i].pid == pid) {
 				t->jobs[i].pid = 0;
-				retry = 1;
+				if (local_login(&t->jobs[i])) {
+					for (unsigned k = 0; k < t->nc; ++k)
+						if (t->consoles[k].index == i)
+							t->consoles[k].retry = now_ms() + 1000;
+				} else retry = 1;
 			}
 		}
 	}
@@ -369,7 +536,7 @@ static int supervise(struct table *t)
 	int retry = 0;
 	for (unsigned i = 0; i < t->n; ++i) {
 		struct job *j = &t->jobs[i];
-		if (supervised(j) && j->pid <= 0) {
+		if (supervised(j) && j->pid <= 0 && !local_login(j)) {
 			j->pid = start(j);
 			if (j->pid <= 0) retry = 1;
 		}
@@ -409,6 +576,7 @@ static void finish(struct table *t, int sig)
 		if (!restart) return;
 	}
 	/* Keep bootsyncd alive until rcK has drained a pending boot drive. */
+	for (unsigned i = 0; i < t->nc; ++i) disarm(t->consoles + i);
 	select_ssh(OFF, 0);
 	run(t, SHUTDOWN);
 	kill(-1, SIGTERM);
@@ -434,6 +602,7 @@ int main(int argc, char **argv, char **envp)
 	for (int sig = 1; sig <= 31; ++sig)
 		if ((EVENTS & EVENT(sig)) || sig == SIGPIPE || sig == SIGTTOU || sig == SIGTTIN)
 			syscall(SYS_rt_sigaction, sig, &dfl, NULL, sizeof(mask_t));
+	while (catch_events()) delay_one_second();
 	environment(envp);
 	reboot_kernel(LINUX_REBOOT_CMD_CAD_OFF);
 	/* Best effort: inittab and every command use absolute paths, so
@@ -461,7 +630,7 @@ int main(int argc, char **argv, char **envp)
 				retry = supervise(&jobs) ? now_ms() + 1000 : 0;
 			supervise_ssh();
 		}
-		int sig = wait_jobs(retry, paused);
+		int sig = wait_jobs(&jobs, retry, paused);
 		if (sig < 0) {
 			if (errno != EAGAIN && errno != EINTR) delay_one_second();
 		} else if (sig == SIGHUP) {
