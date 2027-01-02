@@ -10,6 +10,8 @@ LAB_SERVICES_CFG = -D_GNU_SOURCE -std=gnu11 -Wall -Wextra -Werror -Os \
 # Leave Zbs off for images that also boot on pre-revision-3 P4 silicon.
 M5CFG_ZBS ?= 0
 S05_ZBS ?= 0
+# Enable only on targets known to support Zbb.
+SYSINFO_ZBB ?= 0
 
 define LAB_SERVICES_BUILD_CMDS
 	set -e; for name in init inetd syslogd udhcpc udhcpd; do \
@@ -23,6 +25,12 @@ define LAB_SERVICES_BUILD_CMDS
 	# The short-lived lease hook uses normal libc startup and environ.
 	$(TARGET_CC) $(TARGET_CFLAGS) -D_GNU_SOURCE -std=gnu11 -Wall -Wextra -Werror -Os \
 		$(TARGET_LDFLAGS) -o $(@D)/lease-apply $(@D)/lease-apply.c
+	# sysinfo is a one-shot reader using direct Linux syscalls.
+	$(TARGET_CC) $(TARGET_CFLAGS) $(LAB_SERVICES_CFG) -DM5_RV32 -DM5_NO_SPAWN \
+		-DINFO_ZBB=$(SYSINFO_ZBB) -ffreestanding -fno-builtin -fno-stack-protector \
+		-fno-pic -fno-pie -msmall-data-limit=0 -mno-relax -mcmodel=medany -fno-jump-tables \
+		$(TARGET_LDFLAGS) -nostdlib -Wl,--gc-sections -o $(@D)/sysinfo-cli \
+		$(LAB_SERVICES_RESPAWN)/respawn-start.S $(@D)/sysinfo/*.c -lgcc
 	# Only the read path and dispatcher use raw syscalls and a 16 KiB stack.
 	$(TARGET_CC) $(TARGET_CFLAGS) $(LAB_SERVICES_CFG) -DM5_RV32 -DCFG_RAW \
 		-DCFG_ZBS=$(M5CFG_ZBS) -DM5_NO_SPAWN -ffreestanding -fno-builtin \
@@ -42,6 +50,7 @@ define LAB_SERVICES_BUILD_CMDS
 endef
 
 define LAB_SERVICES_INSTALL_TARGET_CMDS
+	$(INSTALL) -D -m 0755 "$(@D)/sysinfo-cli" "$(TARGET_DIR)/usr/lib/board/sysinfo"
 	set -e; for name in init inetd syslogd udhcpc udhcpd lease-apply \
 		m5-config-cli m5-config-write m5-config-menu s05tmpfs; do \
 		$(INSTALL) -D -m 0755 "$(@D)/$$name" "$(TARGET_DIR)/usr/lib/board/$$name"; \

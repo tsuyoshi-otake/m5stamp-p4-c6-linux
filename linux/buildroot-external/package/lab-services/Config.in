@@ -2,5 +2,5 @@ config BR2_PACKAGE_LAB_SERVICES
 	bool "Dedicated M3-lab service programs"
 	help
 	  Build small NOMMU executables for PID 1, the Dropbear listener,
-	  local syslog, the IPv4 DHCP client and server, m5-config and
-	  S05tmpfs. These programs implement the lab image interfaces.
+	  local syslog, the IPv4 DHCP client and server, m5-config,
+	  sysinfo and S05tmpfs. These programs implement the lab image interfaces.

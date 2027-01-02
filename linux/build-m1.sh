@@ -2252,6 +2252,10 @@ profile_fail_closed_after_rootfs() {
 			exit 1
 		}
 		if $lab_profile; then
+			if [[ "$(readlink "${target}/usr/sbin/sysinfo")" != ../lib/board/sysinfo ]]; then
+				echo "m3-lab rootfs check failed: sysinfo does not point to the board binary" >&2
+				exit 1
+			fi
 			if [[ "$(readlink "${target}/etc/init.d/S05tmpfs")" != ../../usr/lib/board/s05tmpfs ]]; then
 				echo "m3-lab rootfs check failed: S05tmpfs does not point to s05tmpfs" >&2
 				exit 1
@@ -2263,7 +2267,8 @@ profile_fail_closed_after_rootfs() {
 			for required in "${target}/usr/lib/board/network-init" "${target}/usr/lib/board/c6-recover" \
 				"${target}/usr/lib/board/lease-apply" "${target}/usr/bin/m5sh" \
 				"${target}/usr/bin/m5-config" "${target}/usr/lib/board/m5-config-write" \
-				"${target}/usr/lib/board/m5-config-menu" "${target}/usr/lib/board/s05tmpfs"; do
+				"${target}/usr/lib/board/m5-config-menu" "${target}/usr/lib/board/s05tmpfs" \
+				"${target}/usr/sbin/sysinfo"; do
 				if [[ ! -x "$required" || "$(head -c 4 "$required")" != bFLT ]]; then
 					echo "m3-lab rootfs check failed: missing native executable: ${required}" >&2
 					exit 1
