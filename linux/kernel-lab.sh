@@ -21,8 +21,22 @@ case "$variant" in
 	*) export P4_KERNEL_LAB=$variant ;;
 esac
 if [[ ",$variant," == *,exports,* ]]; then
-	nm=$base/baseline/buildroot/host/bin/riscv32-buildroot-linux-uclibc-nm
-	keep=$(python3 tools/kernel-exports.py "$base/baseline/buildroot/target/lib/modules" "$out" --nm "$nm")
+	# Use imports from the same driver, allocator and diagnostics options.
+	# Removing only "exports" keeps the reference deterministic.
+	ref=,${variant},
+	ref=${ref/,exports,/,}
+	ref=${ref#,}
+	ref=${ref%,}
+	ref=${ref:-baseline}
+	source_build=$base/${ref//,/_}/buildroot
+	if [[ ! -f "$source_build/build/linux-custom/Module.symvers" ]]; then
+		echo "Build the matching untrimmed kernel first: $ref" >&2
+		exit 1
+	fi
+	nm=$source_build/host/bin/riscv32-buildroot-linux-uclibc-nm
+	keep=$(python3 tools/kernel-exports.py "$source_build/target/lib/modules" "$out" --nm "$nm")
+	python3 tools/kernel-exports.py "$source_build/target/lib/modules" "$keep" --nm "$nm" \
+		--verify "$source_build/build/linux-custom/Module.symvers"
 	export P4_KEEP_SYMBOLS=$keep
 fi
 bash build-c68.sh --vendor "$out" --profile m3-lab
