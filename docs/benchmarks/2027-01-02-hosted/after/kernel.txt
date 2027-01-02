@@ -1,0 +1,37 @@
+config 4833320b6d410c13cc0e01ea54eda2be1803da782a63c8c70de71019d6cfe68d
+vmlinux 56941eeb87c724c1d74daec2e0a085f2a3a08be7512fa5be0ed1bd457c8e91cc
+CONFIG_SMP=y
+CONFIG_MMU=n
+CONFIG_INOTIFY_USER=y
+CONFIG_IOSCHED_BFQ=y
+CONFIG_MQ_IOSCHED_KYBER=y
+CONFIG_MQ_IOSCHED_DEADLINE=y
+CONFIG_SQUASHFS_FILE_CACHE=y
+CONFIG_SQUASHFS_LZ4=y
+CONFIG_SQUASHFS_ZLIB=y
+CONFIG_SQUASHFS_DECOMP_SINGLE=y
+CONFIG_USB_F_MASS_STORAGE=m
+section .text 3236754
+section .init.text 128998
+section .init.data 22036
+section .data..percpu 23308
+section .rela.dyn 599280
+section .rodata 436744
+section .data 495520
+section .bss 186976
+attributed bfq 23780
+attributed kyber 3872
+attributed deadline 3722
+attributed squash 16656
+attributed fat 44390
+attributed overlay 58438
+attributed inotify 2466
+attributed sdio 6454
+attributed watchdog 5568
+module rng-core.ko 18288
+module usb_f_mass_storage.ko 56892
+module g_mass_storage.ko 11680
+module libcomposite.ko 67980
+module configfs.ko 44296
+module esp32_sdio.ko 146736
+module_files 345872
