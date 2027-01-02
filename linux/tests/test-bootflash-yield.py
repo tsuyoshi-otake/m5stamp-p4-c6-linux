@@ -7,7 +7,14 @@ import tempfile
 
 patch = Path(__file__).resolve().parents[1] / "kernel-patches/0072-esp32p4-bootflash.patch"
 sp.run(["git", "apply", "--stat", str(patch)], check=True, stdout=sp.DEVNULL)
-code = "\n".join(s[1:] for s in patch.read_text().splitlines() if s.startswith("+"))
+# Buildroot applies 0076 after creating the driver in 0072, including
+# when patching linux-headers-custom. Exercise the actual shared context.
+driver = "drivers/misc/esp32p4-bootflash.c"
+with tempfile.TemporaryDirectory() as tmp:
+    for change in (patch, patch.with_name("0076-nommu-pool-sysfs.patch")):
+        sp.run(["git", "apply", "--include=" + driver, str(change)], cwd=tmp, check=True)
+    code = (Path(tmp) / driver).read_text()
+assert "#include <linux/sched.h>" in code and "kobj = board_kobj;" in code
 loop = code[code.index("static int write_slot("):code.index("static int write_meta(")]
 assert code.count("cond_resched();") == 1
 source = """
