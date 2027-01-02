@@ -1,0 +1,39 @@
+DPEER recv=1
+DPEER recv=3
+DTEST bound (udhcpc) 91 32768 2.202687 9
+DTEST cidle (udhcpc) 91 32768 2.202687 9
+DPEER recv=3
+DTEST renew (udhcpc) 91 32768 2.617187 13
+DPEER recv=7
+DTEST release (udhcpc) 91 32768 2.833500 15
+DPEER recv=1
+DPEER recv=3
+DTEST client_end
+DTEST ready24 (udhcpd) 110 32768 2.257063 2
+DTEST idle24 (udhcpd) 110 32768 2.257063 2
+DPEER /24 discover type=2 last=15 lease=3600 options=OK
+DPEER /24 request type=5 last=15 lease=3600 options=OK
+DPEER /24 renew type=5 last=15 lease=3600 options=OK
+DPEER /24 reoffer type=2 last=15 lease=3600 options=OK
+DPEER PASS /24 offer ack renew release-reuse
+DTEST peer24 rc=0
+DTEST served24 (udhcpd) 110 32768 2.944502 7
+DTEST server_end 24
+DTEST ready27 (udhcpd) 120 32768 0.558750 1
+DTEST idle27 (udhcpd) 120 32768 0.558750 1
+DPEER /27 discover type=2 last=15 lease=3600 options=OK
+DPEER /27 request type=5 last=15 lease=3600 options=OK
+DPEER /27 renew type=5 last=15 lease=3600 options=OK
+DPEER /27 reoffer type=2 last=15 lease=3600 options=OK
+DPEER PASS /27 offer ack renew release-reuse
+DTEST peer27 rc=0
+DTEST served27 (udhcpd) 120 32768 1.264813 7
+DTEST server_end 27
+LEASE time cpu_us=3247 peak=0 samples=0 retained=0 status=0
+LEASE mem cpu_us=1275 peak=69632 samples=24 retained=0 status=0
+LEASE time cpu_us=1270 peak=0 samples=0 retained=0 status=0
+LEASE mem cpu_us=1256 peak=69632 samples=24 retained=0 status=0
+LEASE time cpu_us=1266 peak=0 samples=0 retained=0 status=0
+LEASE mem cpu_us=1254 peak=69632 samples=24 retained=0 status=0
+DTEST hook OK
+DTEST_DONE
