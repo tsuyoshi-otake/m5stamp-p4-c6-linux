@@ -1,0 +1,59 @@
+Subject: [PATCH] NOMMU: scan boundary runs with Zbb-capable bitops
+
+--- a/mm/nommu_userspace_pool.c
++++ b/mm/nommu_userspace_pool.c
+@@ -143,11 +143,54 @@
+ }
+ 
+ /* One chunk at a time. Only the qualifying-run flag crosses chunks. */
++/*
++ * A mixed word cannot contain an entire reserve longer than a word.
++ * Only its zero prefix and suffix matter. RISC-V __ffs/__fls select
++ * ctz/clz through Linux's Zbb alternatives, with a generic fallback.
++ */
++static bool reserve_edges(const unsigned long *bits, unsigned long nbits,
++			  unsigned int order, unsigned long need,
++			  unsigned long size, bool *seen)
++{
++	unsigned long run = 0, used, bytes;
++
++	while (nbits) {
++		used = READ_ONCE(*bits);
++		bits++;
++		if (nbits < BITS_PER_LONG)
++			used |= ~0UL << nbits;
++		if (!used) {
++			run += BITS_PER_LONG;
++		} else {
++			run += __ffs(used);
++		}
++		bytes = run << order;
++		if (bytes >= need) {
++			if (*seen || bytes - need >= size)
++				return true;
++			if (used)
++				*seen = true;
++		}
++		if (used)
++			run = BITS_PER_LONG - 1 - __fls(used);
++		if (nbits <= BITS_PER_LONG) {
++			if (!used && bytes >= need)
++				*seen = true;
++			break;
++		}
++		nbits -= BITS_PER_LONG;
++	}
++	return false;
++}
++
+ static bool reserve_chunk(const unsigned long *bits, unsigned long nbits,
+ 			  unsigned int order, unsigned long need,
+ 			  unsigned long size, bool *seen)
+ {
+ 	unsigned long start = 0, end, bytes;
++
++	if (need > ((unsigned long)BITS_PER_LONG << order))
++		return reserve_edges(bits, nbits, order, need, size, seen);
+ 
+ 	while (start < nbits) {
+ 		start = find_next_zero_bit(bits, nbits, start);

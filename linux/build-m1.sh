@@ -1490,9 +1490,12 @@ else
 fi
 # Keep the stock profile unless a single scheduler experiment is requested.
 case ",${P4_KERNEL_LAB:-}," in
-	*,reserve,*)
+	*,reserve,*|*,reservebits,*)
 		[[ ${NOMMU_USER_RESERVE:-0} == 1 ]] || exit 2
-		cp "$script_dir/experiments/0150-reserve.patch" "$patch_stage/" ;;
+		cp "$script_dir/experiments/0150-reserve.patch" "$patch_stage/"
+		if [[ ",$P4_KERNEL_LAB," == *,reservebits,* ]]; then
+			cp "$script_dir/experiments/0151-reserve-bits.patch" "$patch_stage/"
+		fi ;;
 esac
 if [[ -n "${P4_KERNEL_LAB:-}" ]]; then
 	$lab_profile && $c68_profile || { echo 'P4_KERNEL_LAB requires C68 m3-lab' >&2; exit 1; }

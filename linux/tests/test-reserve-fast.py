@@ -7,9 +7,19 @@ import tempfile
 
 folder = Path(__file__).resolve().parents[1] / 'experiments'
 patch = (folder / '0150-reserve.patch').read_text()
+def added(text):
+    return '\n'.join(line[1:] for line in text.splitlines()
+                     if line.startswith('+') and not line.startswith('+++'))
+
+
+# Reconstruct the gate from the actual patches, including context lines.
 gate = '\n'.join(line[1:] for line in patch.splitlines()
                  if line.startswith(('+', ' ')) and not line.startswith('+++'))
 gate = gate[gate.index('static bool reserve_chunk'):gate.index('static bool nommu_reserve_ok')]
+extra = added((folder / '0151-reserve-bits.patch').read_text())
+edges, branch = extra.split('\n\tif (need >')
+bits = edges + '\n' + gate.replace('\twhile (start < nbits)',
+                                   '\tif (need >' + branch + '\n\twhile (start < nbits)')
 stub = r"""
 #include <stdint.h>
 #include <stdio.h>
@@ -56,6 +66,7 @@ int main(void) {
 """
 with tempfile.TemporaryDirectory() as tmp:
     exe = Path(tmp) / 'check'
-    sp.run(['cc', '-std=c11', '-O2', '-Wall', '-Werror', '-x', 'c', '-', '-o', exe],
-           input=stub+gate+tests, text=True, check=True)
-    sp.run([exe], check=True)
+    for source in (gate, bits):
+        sp.run(['cc', '-std=c11', '-O2', '-Wall', '-Werror', '-x', 'c', '-', '-o', exe],
+               input=stub+source+tests, text=True, check=True)
+        sp.run([exe], check=True)

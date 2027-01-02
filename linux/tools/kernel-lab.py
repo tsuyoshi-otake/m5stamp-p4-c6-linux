@@ -12,7 +12,8 @@ GROUPS = [
     {f'log{n}': {'LOG_BUF_SHIFT': str(n)} for n in range(14, 18)},
     {'fixed': dict(PHYS_RAM_BASE_FIXED='y', PHYS_RAM_BASE='0x48000000', RELOCATABLE='n')},
     {'idle': dict(HZ_PERIODIC='n', NO_HZ_IDLE='y', HZ_250='y')},
-    {'reserve': dict(NOMMU_USERSPACE_POOL='y')},
+    {'reserve': dict(NOMMU_USERSPACE_POOL='y'),
+     'reservebits': dict(NOMMU_USERSPACE_POOL='y', RISCV_ISA_ZBB='y', TOOLCHAIN_HAS_ZBB='y')},
     {'exports': dict(TRIM_UNUSED_KSYMS='y')},
 ]
 
