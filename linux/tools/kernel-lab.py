@@ -17,6 +17,9 @@ GROUPS = [
     {'exports': dict(TRIM_UNUSED_KSYMS='y')},
     {'hrt': dict(HIGH_RES_TIMERS='y')},
     {'pace': dict(MMC='y')},
+    {'novector': dict(RISCV_ISA_V='n')},
+    {'novendor': {f'RISCV_ISA_VENDOR_EXT_{v}': 'n'
+                  for v in ('ANDES', 'MIPS', 'SIFIVE', 'THEAD')}},
 ]
 
 
@@ -81,6 +84,12 @@ def main():
             raise SystemExit('build baseline first and supply an absolute keep list')
         opts['UNUSED_KSYMS_WHITELIST'] = f'"{keep}"'
     configure(args.config, opts, args.check)
+    if args.check and ('novendor' in args.experiments or 'novector' in args.experiments):
+        configure(args.config, dict(RISCV_ISA_C='y', RISCV_ISA_FALLBACK='y',
+                                    RISCV_ALTERNATIVE='y', RISCV_ISA_ZBA='y',
+                                    RISCV_ISA_ZBB='y'), True)
+        if 'CONFIG_RISCV_ISA_XTHEADVECTOR=y' in args.config.read_text().splitlines():
+            raise SystemExit('unexpected T-Head vector support')
     if args.check and 'fixed' in args.experiments.split(','):
         tree = args.config.parent
         nm = tree.parents[1] / 'host/bin/riscv32-buildroot-linux-uclibc-nm'
