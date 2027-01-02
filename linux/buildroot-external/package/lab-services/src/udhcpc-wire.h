@@ -91,8 +91,35 @@ static int open_client(const struct client *c, int unicast)
 	return -1;
 }
 
+/* Experimental on RV32. No word access unless four input bytes remain and
+ * the current address is naturally aligned. The default stays bytewise. */
+#ifndef DHCP_SUM_IMPL
+#define DHCP_SUM_IMPL 0
+#endif
+#if DHCP_SUM_IMPL < 0 || DHCP_SUM_IMPL > 2
+#error Unknown DHCP_SUM_IMPL
+#endif
+#if DHCP_SUM_IMPL == 2 && (!defined(__riscv) || __riscv_xlen != 32)
+#error DHCP_SUM_IMPL=2 requires a Zbb-capable RV32 target
+#endif
+
 static unsigned sum16(unsigned sum, const uint8_t *p, unsigned n)
 {
+#if DHCP_SUM_IMPL != 0
+	if (!((uintptr_t)p & 3u)) {
+		for (; n >= 4; n -= 4, p += 4) {
+			uint32_t w;
+			__builtin_memcpy(&w, __builtin_assume_aligned(p, 4), 4);
+#if DHCP_SUM_IMPL == 2
+			__asm__(".option push\n\t.option arch,+zbb\n\trev8 %0,%1\n\t.option pop"
+				: "=r"(w) : "r"(w));
+#elif __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+			w = __builtin_bswap32(w);
+#endif
+			sum += (w & 65535U) + (w >> 16);
+		}
+	}
+#endif
 	for (; n >= 2; n -= 2, p += 2) sum += read16(p);
 	if (n) sum += (unsigned)*p << 8;
 	while (sum >> 16) sum = (sum & 65535) + (sum >> 16);

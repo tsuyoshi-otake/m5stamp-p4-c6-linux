@@ -12,11 +12,13 @@ M5CFG_ZBS ?= 0
 S05_ZBS ?= 0
 # Enable only on targets known to support Zbb.
 SYSINFO_ZBB ?= 0
+# 0 portable, 1 aligned C, 2 aligned RV32 Zbb (opt-in only).
+DHCP_SUM_IMPL ?= 0
 
 define LAB_SERVICES_BUILD_CMDS
 	set -e; for name in init inetd syslogd udhcpc udhcpd lease-apply; do \
 		$(TARGET_CC) $(TARGET_CFLAGS) -D_GNU_SOURCE -std=gnu11 -Wall -Wextra -Werror \
-			-DBOOTSYNC_RV32 -Os -fPIC -ffreestanding -fno-stack-protector \
+			-DDHCP_SUM_IMPL=$(DHCP_SUM_IMPL) -DBOOTSYNC_RV32 -Os -fPIC -ffreestanding -fno-stack-protector \
 			-msmall-data-limit=0 -mno-relax -mcmodel=medany -I$(LAB_SERVICES_COMMON) \
 			$(TARGET_LDFLAGS) -nostdlib -o "$(@D)/$$name" \
 			$(LAB_SERVICES_COMMON)/start.S "$(@D)/$$name.c" \
