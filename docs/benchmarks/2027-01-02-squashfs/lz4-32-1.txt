@@ -1,0 +1,642 @@
+ROOT stamp lz4-32 4771840 2568192 7debfcd2a4c46991355625c86fac4d32cca28d3cd3f10ee523385eae7a90f052 e15c01ee817ea522e3cfcfe04667867b36109075a1a57aaf791d7fdf70112b63 573641c4e8d5c80f45f206307a01dd56bcef872bdb0216b23b5dabd2f27ce7e6
+FS enter
+FS copied
+FS settings 1024 128
+FS config 33.00 241
+FS first 33.00 242
+FS warm 33.03 246
+FS sysinfo 33.03 246
+FS first 33.04 248
+FS warm 33.09 256
+FS mode idle
+FS begin 33.09 256
+phase start 33.10
+pgscan_kswapd 0
+pgscan_direct 0
+allocstall_normal 0
+allocstall_movable 0
+oom_kill 0
+MemAvailable: 7780
+Cached: 1032
+Slab: 5552
+used 1212416
+largest_free 4194304
+alloc_fail 0
+user_denied 0
+phase ready 33.17
+pgscan_kswapd 0
+pgscan_direct 0
+allocstall_normal 0
+allocstall_movable 0
+oom_kill 0
+MemAvailable: 7780
+Cached: 1032
+Slab: 5552
+used 1212416
+largest_free 4194304
+alloc_fail 0
+user_denied 0
+flash 1 142 2
+round 1 33.24 33.27
+phase first 33.27
+pgscan_kswapd 0
+pgscan_direct 0
+allocstall_normal 0
+allocstall_movable 0
+oom_kill 0
+MemAvailable: 7676
+Cached: 1172
+Slab: 5552
+used 1224704
+largest_free 4194304
+alloc_fail 0
+user_denied 0
+flash 2 0 0
+round 2 33.34 33.36
+flash 3 0 0
+round 3 33.36 33.38
+flash 4 0 0
+round 4 33.39 33.41
+flash 5 0 0
+round 5 33.41 33.43
+flash 6 0 0
+round 6 33.44 33.46
+flash 7 0 0
+round 7 33.46 33.48
+flash 8 0 0
+round 8 33.48 33.50
+flash 9 0 0
+round 9 33.51 33.53
+flash 10 0 0
+round 10 33.53 33.55
+flash 11 0 0
+round 11 33.56 33.58
+flash 12 0 0
+round 12 33.58 33.60
+flash 13 0 0
+round 13 33.61 33.63
+flash 14 0 0
+round 14 33.63 33.65
+flash 15 0 0
+round 15 33.66 33.68
+flash 16 0 0
+round 16 33.68 33.70
+flash 17 0 0
+round 17 33.71 33.73
+flash 18 0 0
+round 18 33.73 33.75
+flash 19 0 0
+round 19 33.76 33.78
+flash 20 0 0
+round 20 33.78 33.80
+flash 21 0 0
+round 21 33.81 33.83
+flash 22 0 0
+round 22 33.83 33.85
+flash 23 0 0
+round 23 33.85 33.88
+flash 24 0 0
+round 24 33.88 33.90
+flash 25 0 0
+round 25 33.90 33.92
+flash 26 0 0
+round 26 33.93 33.95
+flash 27 0 0
+round 27 33.95 33.97
+flash 28 0 0
+round 28 33.98 34.00
+flash 29 0 0
+round 29 34.00 34.02
+flash 30 0 0
+round 30 34.03 34.05
+flash 31 0 0
+round 31 34.05 34.07
+flash 32 0 0
+round 32 34.08 34.10
+flash 33 0 0
+round 33 34.10 34.12
+flash 34 0 0
+round 34 34.13 34.15
+flash 35 0 0
+round 35 34.15 34.17
+flash 36 0 0
+round 36 34.17 34.20
+flash 37 0 0
+round 37 34.20 34.22
+flash 38 0 0
+round 38 34.22 34.24
+flash 39 0 0
+round 39 34.25 34.27
+flash 40 0 0
+round 40 34.27 34.29
+flash 41 0 0
+round 41 34.30 34.32
+flash 42 0 0
+round 42 34.32 34.34
+flash 43 0 0
+round 43 34.35 34.37
+flash 44 0 0
+round 44 34.37 34.39
+flash 45 0 0
+round 45 34.40 34.42
+flash 46 0 0
+round 46 34.42 34.44
+flash 47 0 0
+round 47 34.45 34.47
+flash 48 0 0
+round 48 34.47 34.49
+flash 49 0 0
+round 49 34.49 34.52
+flash 50 0 0
+round 50 34.52 34.54
+flash 51 0 0
+round 51 34.54 34.56
+flash 52 0 0
+round 52 34.57 34.59
+flash 53 0 0
+round 53 34.59 34.61
+flash 54 0 0
+round 54 34.62 34.64
+flash 55 0 0
+round 55 34.64 34.66
+flash 56 0 0
+round 56 34.67 34.69
+flash 57 0 0
+round 57 34.69 34.71
+flash 58 0 0
+round 58 34.72 34.74
+flash 59 0 0
+round 59 34.74 34.76
+flash 60 0 0
+round 60 34.77 34.79
+flash 61 0 0
+round 61 34.79 34.81
+flash 62 0 0
+round 62 34.81 34.83
+flash 63 0 0
+round 63 34.84 34.86
+flash 64 0 0
+round 64 34.86 34.88
+flash 65 0 0
+round 65 34.89 34.91
+flash 66 0 0
+round 66 34.91 34.93
+flash 67 0 0
+round 67 34.94 34.96
+flash 68 0 0
+round 68 34.96 34.98
+flash 69 0 0
+round 69 34.99 35.01
+flash 70 0 0
+round 70 35.01 35.03
+flash 71 0 0
+round 71 35.04 35.06
+flash 72 0 0
+round 72 35.06 35.08
+flash 73 0 0
+round 73 35.09 35.11
+flash 74 0 0
+round 74 35.11 35.13
+flash 75 0 0
+round 75 35.13 35.16
+flash 76 0 0
+round 76 35.16 35.18
+flash 77 0 0
+round 77 35.18 35.21
+flash 78 0 0
+round 78 35.21 35.23
+flash 79 0 0
+round 79 35.23 35.25
+flash 80 0 0
+round 80 35.26 35.28
+flash 81 0 0
+round 81 35.28 35.30
+flash 82 0 0
+round 82 35.31 35.33
+flash 83 0 0
+round 83 35.33 35.35
+flash 84 0 0
+round 84 35.36 35.38
+flash 85 0 0
+round 85 35.38 35.40
+flash 86 0 0
+round 86 35.41 35.43
+flash 87 0 0
+round 87 35.43 35.45
+flash 88 0 0
+round 88 35.46 35.48
+flash 89 0 0
+round 89 35.48 35.50
+flash 90 0 0
+round 90 35.51 35.53
+flash 91 0 0
+round 91 35.53 35.55
+flash 92 0 0
+round 92 35.56 35.58
+flash 93 0 0
+round 93 35.58 35.60
+flash 94 0 0
+round 94 35.60 35.63
+flash 95 0 0
+round 95 35.63 35.65
+flash 96 0 0
+round 96 35.65 35.67
+flash 97 0 0
+round 97 35.68 35.70
+flash 98 0 0
+round 98 35.70 35.72
+flash 99 0 0
+round 99 35.73 35.75
+flash 100 0 0
+round 100 35.75 35.77
+flash 101 0 0
+round 101 35.78 35.80
+flash 102 0 0
+round 102 35.80 35.82
+flash 103 0 0
+round 103 35.83 35.85
+flash 104 0 0
+round 104 35.85 35.87
+flash 105 0 0
+round 105 35.87 35.89
+flash 106 0 0
+round 106 35.90 35.92
+flash 107 0 0
+round 107 35.92 35.94
+flash 108 0 0
+round 108 35.95 35.97
+flash 109 0 0
+round 109 35.97 35.99
+flash 110 0 0
+round 110 36.00 36.02
+flash 111 0 0
+round 111 36.02 36.04
+flash 112 0 0
+round 112 36.05 36.07
+flash 113 0 0
+round 113 36.07 36.09
+flash 114 0 0
+round 114 36.10 36.12
+flash 115 0 0
+round 115 36.12 36.14
+flash 116 0 0
+round 116 36.14 36.17
+flash 117 0 0
+round 117 36.17 36.19
+flash 118 0 0
+round 118 36.19 36.21
+flash 119 0 0
+round 119 36.22 36.24
+flash 120 0 0
+round 120 36.24 36.26
+phase end 36.27
+pgscan_kswapd 0
+pgscan_direct 0
+allocstall_normal 0
+allocstall_movable 0
+oom_kill 0
+MemAvailable: 7456
+Cached: 1196
+Slab: 5856
+used 1224704
+largest_free 4194304
+alloc_fail 0
+user_denied 0
+PASS 120
+FS finished 36.34 610
+FS mode load
+FS begin 36.34 610
+phase start 36.35
+pgscan_kswapd 0
+pgscan_direct 0
+allocstall_normal 0
+allocstall_movable 0
+oom_kill 0
+MemAvailable: 7456
+Cached: 1196
+Slab: 5856
+used 1212416
+largest_free 5054464
+alloc_fail 0
+user_denied 0
+phase ramdisk 36.46
+pgscan_kswapd 0
+pgscan_direct 0
+allocstall_normal 0
+allocstall_movable 0
+oom_kill 0
+MemAvailable: 5764
+Cached: 2592
+Slab: 5916
+used 1216512
+largest_free 5054464
+alloc_fail 0
+user_denied 0
+phase ramfs 36.53
+pgscan_kswapd 0
+pgscan_direct 0
+allocstall_normal 0
+allocstall_movable 0
+oom_kill 0
+MemAvailable: 5544
+Cached: 2892
+Slab: 5916
+used 1216512
+largest_free 5054464
+alloc_fail 0
+user_denied 0
+phase synced 36.60
+pgscan_kswapd 0
+pgscan_direct 0
+allocstall_normal 0
+allocstall_movable 0
+oom_kill 0
+MemAvailable: 5004
+Cached: 2892
+Slab: 5916
+used 1216512
+largest_free 5054464
+alloc_fail 0
+user_denied 0
+phase ready 36.67
+pgscan_kswapd 0
+pgscan_direct 0
+allocstall_normal 0
+allocstall_movable 0
+oom_kill 0
+MemAvailable: 5004
+Cached: 2892
+Slab: 5916
+used 1388544
+largest_free 4882432
+alloc_fail 0
+user_denied 0
+flash 1 0 0
+round 1 36.74 36.77
+phase first 36.77
+pgscan_kswapd 0
+pgscan_direct 0
+allocstall_normal 0
+allocstall_movable 0
+oom_kill 0
+MemAvailable: 5004
+Cached: 2892
+Slab: 5916
+used 1396736
+largest_free 4882432
+alloc_fail 0
+user_denied 0
+flash 2 0 0
+round 2 36.84 36.86
+flash 3 0 0
+round 3 36.87 36.89
+flash 4 0 0
+round 4 36.90 36.93
+flash 5 0 0
+round 5 36.93 36.96
+flash 6 0 0
+round 6 36.97 37.00
+flash 7 0 0
+round 7 37.00 37.03
+flash 8 0 0
+round 8 37.04 37.06
+flash 9 0 0
+round 9 37.07 37.09
+flash 10 0 0
+round 10 37.10 37.13
+flash 11 0 0
+round 11 37.13 37.16
+flash 12 0 0
+round 12 37.16 37.20
+flash 13 0 0
+round 13 37.20 37.23
+flash 14 0 0
+round 14 37.23 37.26
+flash 15 0 0
+round 15 37.27 37.29
+flash 16 0 0
+round 16 37.30 37.32
+flash 17 0 0
+round 17 37.32 37.35
+flash 18 0 0
+round 18 37.35 37.38
+flash 19 0 0
+round 19 37.38 37.41
+flash 20 0 0
+round 20 37.42 37.44
+flash 21 0 0
+round 21 37.45 37.47
+flash 22 0 0
+round 22 37.48 37.50
+flash 23 0 0
+round 23 37.51 37.53
+flash 24 0 0
+round 24 37.53 37.56
+flash 25 0 0
+round 25 37.57 37.59
+flash 26 0 0
+round 26 37.60 37.63
+flash 27 0 0
+round 27 37.63 37.65
+flash 28 0 0
+round 28 37.66 37.69
+flash 29 0 0
+round 29 37.69 37.72
+flash 30 0 0
+round 30 37.72 37.75
+flash 31 0 0
+round 31 37.75 37.78
+flash 32 0 0
+round 32 37.78 37.81
+flash 33 0 0
+round 33 37.81 37.84
+flash 34 0 0
+round 34 37.84 37.87
+flash 35 0 0
+round 35 37.87 37.89
+flash 36 0 0
+round 36 37.90 37.92
+flash 37 0 0
+round 37 37.92 37.95
+flash 38 0 0
+round 38 37.95 37.97
+flash 39 0 0
+round 39 37.98 38.00
+flash 40 0 0
+round 40 38.01 38.03
+flash 41 0 0
+round 41 38.03 38.06
+flash 42 0 0
+round 42 38.06 38.08
+flash 43 0 0
+round 43 38.09 38.11
+flash 44 0 0
+round 44 38.12 38.14
+flash 45 0 0
+round 45 38.14 38.17
+flash 46 0 0
+round 46 38.17 38.20
+flash 47 0 0
+round 47 38.20 38.22
+flash 48 0 0
+round 48 38.23 38.25
+flash 49 0 0
+round 49 38.26 38.28
+flash 50 0 0
+round 50 38.29 38.31
+flash 51 0 0
+round 51 38.32 38.34
+flash 52 0 0
+round 52 38.34 38.37
+flash 53 0 0
+round 53 38.37 38.40
+flash 54 0 0
+round 54 38.40 38.43
+flash 55 0 0
+round 55 38.43 38.46
+flash 56 0 0
+round 56 38.46 38.49
+flash 57 0 0
+round 57 38.49 38.51
+flash 58 0 0
+round 58 38.52 38.55
+flash 59 0 0
+round 59 38.55 38.58
+flash 60 0 0
+round 60 38.59 38.61
+flash 61 0 0
+round 61 38.61 38.64
+flash 62 0 0
+round 62 38.65 38.68
+flash 63 0 0
+round 63 38.68 38.71
+flash 64 0 0
+round 64 38.72 38.74
+flash 65 0 0
+round 65 38.75 38.77
+flash 66 0 0
+round 66 38.77 38.81
+flash 67 0 0
+round 67 38.82 38.85
+flash 68 0 0
+round 68 38.85 38.88
+flash 69 0 0
+round 69 38.88 38.91
+flash 70 0 0
+round 70 38.92 38.95
+flash 71 0 0
+round 71 38.95 38.98
+flash 72 0 0
+round 72 38.98 39.01
+flash 73 0 0
+round 73 39.01 39.05
+flash 74 0 0
+round 74 39.05 39.08
+flash 75 0 0
+round 75 39.08 39.12
+flash 76 0 0
+round 76 39.12 39.15
+flash 77 0 0
+round 77 39.16 39.18
+flash 78 0 0
+round 78 39.19 39.21
+flash 79 0 0
+round 79 39.22 39.24
+flash 80 0 0
+round 80 39.25 39.27
+flash 81 0 0
+round 81 39.27 39.30
+flash 82 0 0
+round 82 39.30 39.32
+flash 83 0 0
+round 83 39.33 39.35
+flash 84 0 0
+round 84 39.36 39.38
+flash 85 0 0
+round 85 39.38 39.41
+flash 86 0 0
+round 86 39.41 39.43
+flash 87 0 0
+round 87 39.44 39.46
+flash 88 0 0
+round 88 39.46 39.49
+flash 89 0 0
+round 89 39.49 39.52
+flash 90 0 0
+round 90 39.52 39.54
+flash 91 0 0
+round 91 39.55 39.57
+flash 92 0 0
+round 92 39.57 39.60
+flash 93 0 0
+round 93 39.60 39.62
+flash 94 0 0
+round 94 39.63 39.65
+flash 95 0 0
+round 95 39.66 39.68
+flash 96 0 0
+round 96 39.68 39.71
+flash 97 0 0
+round 97 39.71 39.73
+flash 98 0 0
+round 98 39.74 39.76
+flash 99 0 0
+round 99 39.77 39.79
+flash 100 0 0
+round 100 39.79 39.82
+flash 101 0 0
+round 101 39.82 39.84
+flash 102 0 0
+round 102 39.85 39.87
+flash 103 0 0
+round 103 39.87 39.90
+flash 104 0 0
+round 104 39.90 39.92
+flash 105 0 0
+round 105 39.93 39.95
+flash 106 0 0
+round 106 39.96 39.98
+flash 107 0 0
+round 107 39.98 40.01
+flash 108 0 0
+round 108 40.01 40.03
+flash 109 0 0
+round 109 40.04 40.06
+flash 110 0 0
+round 110 40.07 40.09
+flash 111 0 0
+round 111 40.09 40.12
+flash 112 0 0
+round 112 40.12 40.14
+flash 113 0 0
+round 113 40.15 40.17
+flash 114 0 0
+round 114 40.18 40.20
+flash 115 0 0
+round 115 40.20 40.23
+flash 116 0 0
+round 116 40.23 40.26
+flash 117 0 0
+round 117 40.26 40.28
+flash 118 0 0
+round 118 40.29 40.31
+flash 119 0 0
+round 119 40.31 40.34
+flash 120 0 0
+round 120 40.34 40.36
+phase end 40.37
+pgscan_kswapd 0
+pgscan_direct 0
+allocstall_normal 0
+allocstall_movable 0
+oom_kill 0
+MemAvailable: 4980
+Cached: 2896
+Slab: 5948
+used 1396736
+largest_free 4882432
+alloc_fail 0
+user_denied 0
+PASS 120
+FS finished 40.44 1337
+FS_PASS
