@@ -2,7 +2,8 @@
 # Disposable emulator images only. The test uses a temporary loopback identity.
 exec >/dev/ttyS0 2>/dev/null
 fail() { echo "MB_FAIL loopback $1"; exit 1; }
-[ -f /run/.es-inetd-sup ] || fail init
+# Accept both the historical respawn image and the PID 1 listener.
+[ -f /run/.es-inetd-request ] || [ -f /run/.es-inetd-sup ] || fail init
 [ "$(readlink /bin/sh)" = busybox ] || fail sh
 [ ! -e /home/m5/.ssh/authorized_keys ] || fail existing
 umask 077

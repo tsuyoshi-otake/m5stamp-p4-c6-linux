@@ -1,0 +1,216 @@
+IMAGE stamp 299574b730a0cf3372fa464f555ff0b095437d4841d6055570bae889f24a01e7 54fd8656df6b8af89613642a5d4ba1910a4bb18f81af09d5f834e662a51606b7
+IDLE start 84 warmup 65 seconds 50 wait fifo
+SOURCES 1 1 0
+IDLE before process 1 (init) 24576
+IDLE before sched 1 (init) 170.860634 653
+IDLE before process 50 (syslogd) 28672
+IDLE before sched 50 (syslogd) 0.528250 4
+IDLE before process 79 (respawn) 20480
+IDLE before sched 79 (respawn) 0.546562 2
+IDLE before process 80 (inetd) 28672
+IDLE before sched 80 (inetd) 1.995126 5
+IDLE before process 84 (probe) 569344
+IDLE before process 85 (console-wait) 20480
+IDLE before sched 85 (console-wait) 2.204374 3
+IDLE before process 86 (bootsyncd) 36864
+IDLE before sched 86 (bootsyncd) 55.954437 42
+IDLE before voluntary 41
+IDLE before process 88 (mdnsd) 24576
+IDLE before sched 88 (mdnsd) 2.028625 3
+IDLE before pool total 10485760
+IDLE before pool largest_free 5029888
+IDLE before pool alloc_fail 0
+IDLE before pool fallback 0
+IDLE before pool user_denied 0
+IDLE before pool system_alloc_fail 0
+IDLE before pool used 753664
+IDLE before probe_vsize 569344
+IDLE before used_without_probe 184320
+IDLE before vsize_without_probe 184320
+IDLE before MemAvailable 7656 kB
+IDLE before wlan0 absent
+IDLE before uptime 98.14 193.62
+IDLE before cpu 86 0 179 19362 0 0 0 0 0 0
+IDLE before cpu0 73 0 124 9616 0 0 0 0 0 0
+IDLE before cpu1 13 0 55 9745 0 0 0 0 0 0
+IDLE before ctxt 10039
+IDLE before processes 102
+IDLE after uptime 148.15 293.63
+IDLE after cpu 86 0 179 29363 0 0 0 0 0 0
+IDLE after cpu0 73 0 124 14617 0 0 0 0 0 0
+IDLE after cpu1 13 0 55 14746 0 0 0 0 0 0
+IDLE after ctxt 10211
+IDLE after processes 102
+IDLE after process 1 (init) 24576
+IDLE after sched 1 (init) 170.860634 653
+IDLE after process 50 (syslogd) 28672
+IDLE after sched 50 (syslogd) 0.528250 4
+IDLE after process 79 (respawn) 20480
+IDLE after sched 79 (respawn) 0.546562 2
+IDLE after process 80 (inetd) 28672
+IDLE after sched 80 (inetd) 1.995126 5
+IDLE after process 84 (probe) 569344
+IDLE after process 85 (console-wait) 20480
+IDLE after sched 85 (console-wait) 2.204374 3
+IDLE after process 86 (bootsyncd) 36864
+IDLE after sched 86 (bootsyncd) 56.632875 48
+IDLE after voluntary 47
+IDLE after process 88 (mdnsd) 24576
+IDLE after sched 88 (mdnsd) 2.028625 3
+IDLE after pool total 10485760
+IDLE after pool largest_free 5029888
+IDLE after pool alloc_fail 0
+IDLE after pool fallback 0
+IDLE after pool user_denied 0
+IDLE after pool system_alloc_fail 0
+IDLE after pool used 753664
+IDLE after probe_vsize 569344
+IDLE after used_without_probe 184320
+IDLE after vsize_without_probe 184320
+IDLE after MemAvailable 7648 kB
+IDLE after wlan0 absent
+IDLE_SAMPLE_COMPLETE
+IMAGE stamp 299574b730a0cf3372fa464f555ff0b095437d4841d6055570bae889f24a01e7 54fd8656df6b8af89613642a5d4ba1910a4bb18f81af09d5f834e662a51606b7
+IDLE start 84 warmup 65 seconds 50 wait fifo
+SOURCES 1 1 0
+IDLE before process 1 (init) 24576
+IDLE before sched 1 (init) 170.860634 653
+IDLE before process 50 (syslogd) 28672
+IDLE before sched 50 (syslogd) 0.528250 4
+IDLE before process 79 (respawn) 20480
+IDLE before sched 79 (respawn) 0.546562 2
+IDLE before process 80 (inetd) 28672
+IDLE before sched 80 (inetd) 1.995126 5
+IDLE before process 84 (probe) 569344
+IDLE before process 85 (console-wait) 20480
+IDLE before sched 85 (console-wait) 2.204374 3
+IDLE before process 86 (bootsyncd) 36864
+IDLE before sched 86 (bootsyncd) 55.954437 42
+IDLE before voluntary 41
+IDLE before process 88 (mdnsd) 24576
+IDLE before sched 88 (mdnsd) 2.028625 3
+IDLE before pool total 10485760
+IDLE before pool largest_free 5029888
+IDLE before pool alloc_fail 0
+IDLE before pool fallback 0
+IDLE before pool user_denied 0
+IDLE before pool system_alloc_fail 0
+IDLE before pool used 753664
+IDLE before probe_vsize 569344
+IDLE before used_without_probe 184320
+IDLE before vsize_without_probe 184320
+IDLE before MemAvailable 7656 kB
+IDLE before wlan0 absent
+IDLE before uptime 98.14 193.62
+IDLE before cpu 86 0 179 19362 0 0 0 0 0 0
+IDLE before cpu0 73 0 124 9616 0 0 0 0 0 0
+IDLE before cpu1 13 0 55 9745 0 0 0 0 0 0
+IDLE before ctxt 10039
+IDLE before processes 102
+IDLE after uptime 148.15 293.63
+IDLE after cpu 86 0 179 29363 0 0 0 0 0 0
+IDLE after cpu0 73 0 124 14617 0 0 0 0 0 0
+IDLE after cpu1 13 0 55 14746 0 0 0 0 0 0
+IDLE after ctxt 10211
+IDLE after processes 102
+IDLE after process 1 (init) 24576
+IDLE after sched 1 (init) 170.860634 653
+IDLE after process 50 (syslogd) 28672
+IDLE after sched 50 (syslogd) 0.528250 4
+IDLE after process 79 (respawn) 20480
+IDLE after sched 79 (respawn) 0.546562 2
+IDLE after process 80 (inetd) 28672
+IDLE after sched 80 (inetd) 1.995126 5
+IDLE after process 84 (probe) 569344
+IDLE after process 85 (console-wait) 20480
+IDLE after sched 85 (console-wait) 2.204374 3
+IDLE after process 86 (bootsyncd) 36864
+IDLE after sched 86 (bootsyncd) 56.632875 48
+IDLE after voluntary 47
+IDLE after process 88 (mdnsd) 24576
+IDLE after sched 88 (mdnsd) 2.028625 3
+IDLE after pool total 10485760
+IDLE after pool largest_free 5029888
+IDLE after pool alloc_fail 0
+IDLE after pool fallback 0
+IDLE after pool user_denied 0
+IDLE after pool system_alloc_fail 0
+IDLE after pool used 753664
+IDLE after probe_vsize 569344
+IDLE after used_without_probe 184320
+IDLE after vsize_without_probe 184320
+IDLE after MemAvailable 7648 kB
+IDLE after wlan0 absent
+IDLE_SAMPLE_COMPLETE
+IMAGE stamp 299574b730a0cf3372fa464f555ff0b095437d4841d6055570bae889f24a01e7 54fd8656df6b8af89613642a5d4ba1910a4bb18f81af09d5f834e662a51606b7
+IDLE start 84 warmup 65 seconds 50 wait fifo
+SOURCES 1 1 0
+IDLE before process 1 (init) 24576
+IDLE before sched 1 (init) 170.860634 653
+IDLE before process 50 (syslogd) 28672
+IDLE before sched 50 (syslogd) 0.528250 4
+IDLE before process 79 (respawn) 20480
+IDLE before sched 79 (respawn) 0.546562 2
+IDLE before process 80 (inetd) 28672
+IDLE before sched 80 (inetd) 1.995126 5
+IDLE before process 84 (probe) 569344
+IDLE before process 85 (console-wait) 20480
+IDLE before sched 85 (console-wait) 2.204374 3
+IDLE before process 86 (bootsyncd) 36864
+IDLE before sched 86 (bootsyncd) 55.954437 42
+IDLE before voluntary 41
+IDLE before process 88 (mdnsd) 24576
+IDLE before sched 88 (mdnsd) 2.028625 3
+IDLE before pool total 10485760
+IDLE before pool largest_free 5029888
+IDLE before pool alloc_fail 0
+IDLE before pool fallback 0
+IDLE before pool user_denied 0
+IDLE before pool system_alloc_fail 0
+IDLE before pool used 753664
+IDLE before probe_vsize 569344
+IDLE before used_without_probe 184320
+IDLE before vsize_without_probe 184320
+IDLE before MemAvailable 7656 kB
+IDLE before wlan0 absent
+IDLE before uptime 98.14 193.62
+IDLE before cpu 86 0 179 19362 0 0 0 0 0 0
+IDLE before cpu0 73 0 124 9616 0 0 0 0 0 0
+IDLE before cpu1 13 0 55 9745 0 0 0 0 0 0
+IDLE before ctxt 10039
+IDLE before processes 102
+IDLE after uptime 148.15 293.63
+IDLE after cpu 86 0 179 29363 0 0 0 0 0 0
+IDLE after cpu0 73 0 124 14617 0 0 0 0 0 0
+IDLE after cpu1 13 0 55 14746 0 0 0 0 0 0
+IDLE after ctxt 10211
+IDLE after processes 102
+IDLE after process 1 (init) 24576
+IDLE after sched 1 (init) 170.860634 653
+IDLE after process 50 (syslogd) 28672
+IDLE after sched 50 (syslogd) 0.528250 4
+IDLE after process 79 (respawn) 20480
+IDLE after sched 79 (respawn) 0.546562 2
+IDLE after process 80 (inetd) 28672
+IDLE after sched 80 (inetd) 1.995126 5
+IDLE after process 84 (probe) 569344
+IDLE after process 85 (console-wait) 20480
+IDLE after sched 85 (console-wait) 2.204374 3
+IDLE after process 86 (bootsyncd) 36864
+IDLE after sched 86 (bootsyncd) 56.632875 48
+IDLE after voluntary 47
+IDLE after process 88 (mdnsd) 24576
+IDLE after sched 88 (mdnsd) 2.028625 3
+IDLE after pool total 10485760
+IDLE after pool largest_free 5029888
+IDLE after pool alloc_fail 0
+IDLE after pool fallback 0
+IDLE after pool user_denied 0
+IDLE after pool system_alloc_fail 0
+IDLE after pool used 753664
+IDLE after probe_vsize 569344
+IDLE after used_without_probe 184320
+IDLE after vsize_without_probe 184320
+IDLE after MemAvailable 7648 kB
+IDLE after wlan0 absent
+IDLE_SAMPLE_COMPLETE

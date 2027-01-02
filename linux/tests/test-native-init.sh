@@ -15,6 +15,24 @@ cat > test.c <<'C'
 #include <sys/socket.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#include <sys/stat.h>
+#include <stdio.h>
+#include "watch-io.h"
+
+static int foreign;
+static int mock_fstat(int fd, struct stat *st)
+{
+	int rc = fstat(fd, st);
+	if (!rc) st->st_uid = foreign;
+	return rc;
+}
+
+/* Every execution is isolated even if the production path changes. */
+static int mock_exec(const char *path, char *const args[], char *const envp[])
+{
+	assert(!strcmp(path, "/proc/self/exe") || !strcmp(path, "/usr/sbin/inetd"));
+	return execve("/proc/self/exe", args, envp);
+}
 
 static int as_init;
 static int allowed;
@@ -48,9 +66,15 @@ static int mock_reboot(void)
 #define sync() ((void)0)
 #define sleep(n) ((void)(n))
 #define syscall(n, ...) ((n) == SYS_reboot ? mock_reboot() : syscall(n, __VA_ARGS__))
+#define open(path, flags) open(!strcmp(path, "/run/.es-inetd-request") ? "request" : path, flags)
+#define fstat mock_fstat
+#define execve mock_exec
 #define main init_entry
 #include "init.c"
 #undef main
+#undef open
+#undef fstat
+#undef execve
 #undef getpid
 #undef kill
 
@@ -97,8 +121,121 @@ static void await_exit(struct table *t, int expected)
 	abort();
 }
 
+static void listener_ready(const char *expected)
+{
+	allowed = ssh.pid;
+	assert(allowed > 1);
+	for (int i = 0; i < 200 && access("config", F_OK); ++i) usleep(10000);
+	char buf[64] = {0};
+	int fd = open("config", O_RDONLY);
+	assert(fd >= 0 && read(fd, buf, sizeof(buf)) == (ssize_t)strlen(expected));
+	close(fd);
+	assert(!strcmp(buf, expected) && !unlink("config"));
+}
+
+/* Exercise reload, duplicate starts, coalesced stop/start and both deadlines.
+ * inetd is always the isolated argv-checking process, never a real listener. */
+static void listener_test(void)
+{
+	struct table t;
+	fixture("aux", "::respawn:/proc/self/exe child h\n");
+	assert(!load(&t, "aux"));
+	umask(077);
+	fixture("request", "normal\nextra");
+	refresh_ssh();
+	assert(!ssh.wanted);
+	fixture("request", "normal\n");
+	assert(!chmod("request", 0644));
+	refresh_ssh();
+	assert(!ssh.wanted);
+	assert(!chmod("request", 0600));
+	foreign = 1;
+	refresh_ssh();
+	assert(!ssh.wanted);
+	foreign = 0;
+	assert(!rename("request", "other") && !symlink("other", "request"));
+	refresh_ssh();
+	assert(!ssh.wanted);
+	assert(!unlink("request") && !mkfifo("request", 0600));
+	refresh_ssh();
+	assert(!ssh.wanted && !unlink("request") && !rename("other", "request"));
+
+	refresh_ssh();
+	assert(ssh.wanted == NORMAL);
+	supervise_ssh();
+	listener_ready("/etc/inetd.conf");
+	const long long timeout[] = {1, 0};
+	assert(!kill(getpid(), SIGHUP) && wait_signal(EVENT(SIGHUP), timeout) == SIGHUP);
+	refresh_ssh();
+	assert(!reload(&t, "aux"));
+	supervise_ssh();
+	assert(ssh.pid == allowed && !ssh.stopping);
+	/* A crash schedules a two-second retry. A pending unrelated job
+	 * still gets its earlier deadline. Repeated HUP cannot reset either. */
+	uint64_t before = now_ms();
+	assert(!kill(allowed, SIGTERM));
+	await_exit(&t, 0);
+	assert(!ssh.pid && ssh.retry);
+	uint64_t due = ssh.retry;
+	uint64_t start = now_ms();
+	assert(due >= before + 2000 && due <= start + 2000);
+	refresh_ssh();
+	supervise_ssh();
+	assert(!ssh.pid && ssh.retry == due);
+	assert(wait_jobs(start + 20, 0) < 0 && errno == EAGAIN);
+	assert(!supervise(&t));
+	await_exit(&t, 1);
+	supervise_ssh();
+	assert(!ssh.pid && ssh.retry == due);
+	while (now_ms() < due) assert(wait_jobs(0, 0) < 0 && errno == EAGAIN);
+	supervise_ssh();
+	listener_ready("/etc/inetd.conf");
+	assert(!ssh.retry);
+
+	/* A new inode with the same mode is a new request. Don't start
+	 * its listener until the previous child has actually been reaped. */
+	fixture("fresh", "normal\n");
+	assert(!rename("fresh", "request"));
+	refresh_ssh();
+	supervise_ssh();
+	assert(ssh.stopping && ssh.pid == allowed);
+	await_exit(&t, 0);
+	assert(!ssh.pid && !ssh.retry && !ssh.stopping);
+	supervise_ssh();
+	listener_ready("/etc/inetd.conf");
+	assert(!unlink("request"));
+	refresh_ssh();
+	await_exit(&t, 0);
+	supervise_ssh();
+	assert(!ssh.wanted && !ssh.pid && !ssh.retry);
+	fixture("request", "keys\n");
+	refresh_ssh();
+	assert(ssh.wanted == KEYS);
+	supervise_ssh();
+	listener_ready("/run/inetd.conf");
+	/* A stop during a second crash backoff cancels the retry. */
+	assert(!kill(allowed, SIGTERM));
+	await_exit(&t, 0);
+	assert(ssh.retry && !unlink("request"));
+	refresh_ssh();
+	assert(!ssh.retry && !ssh.wanted);
+	fixture("request", "keys\n");
+	refresh_ssh();
+	supervise_ssh();
+	listener_ready("/run/inetd.conf");
+}
+
 int main(int argc, char **argv, char **envp)
 {
+	if (!strcmp(argv[0], "/usr/sbin/inetd")) {
+		assert(argc == 5 && !strcmp(argv[1], "-f") && !strcmp(argv[2], "-R"));
+		assert(!strcmp(argv[3], "10"));
+		fixture("config.tmp", argv[4]);
+		assert(!rename("config.tmp", "config"));
+		alarm(5);
+		pause();
+		return 1;
+	}
 	if (argc == 3 && !strcmp(argv[1], "child")) {
 		sigset_t mask;
 		assert(getsid(0) == getpid() && !sigprocmask(SIG_SETMASK, NULL, &mask));
@@ -154,12 +291,17 @@ int main(int argc, char **argv, char **envp)
 	assert(reboot_command(SIGUSR2) == LINUX_REBOOT_CMD_POWER_OFF);
 	assert(reboot_command(SIGUSR1) == LINUX_REBOOT_CMD_HALT);
 	assert(reboot_command(SIGPWR) == LINUX_REBOOT_CMD_HALT);
+	assert(logged == 8);
+	listener_test();
+	int before = logged;
 	as_init = 1;
 	finish(&t, SIGQUIT);
 	assert(!nsignals);
 	finish(&t, SIGTERM);
-	assert(nsignals == 3 && logged == 9);
-	trace("abcdeffg");
+	assert(nsignals == 3 && logged == before + 1 && ssh.stopping && !ssh.wanted);
+	await_exit(&t, 0);
+	assert(!ssh.pid && !ssh.retry);
+	trace("abcdeffhg");
 	return 0;
 }
 C
@@ -170,4 +312,4 @@ set -- "$linux/m3-lab/rootfs-overlay/etc/inittab"
 panel=$linux/m3-lab/rootfs-overlay-tab5/etc/inittab
 if [ -f "$panel" ]; then set -- "$@" "$panel"; fi
 timeout 12 ./test "$@"
-echo "PASS: init ordering, reload, child reaping, shutdown and signal mapping"
+echo "PASS: init ordering, reload, independent SSH backoff, child reaping and shutdown"

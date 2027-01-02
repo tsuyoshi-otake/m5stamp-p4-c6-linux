@@ -536,6 +536,13 @@ and return to standby. Open sessions stay open without an idle timeout.
 [Emulator measurements](linux/tests/console-2027-01-02.md) show 476 KiB
 saved when all local consoles are waiting for input.
 
+**SSH supervision.** PID 1 now supervises the SSH listener. In the
+[matched guest comparison](linux/tests/inetd-init-2027-01-02.md), idle process memory
+fell from 180 to 164 KiB. Removing the 20 KiB helper cost 4 KiB in init.
+The two-second crash restart delay is unchanged. After an intentional
+`S85ssh stop`, use `S85ssh start` to resume listening. Network recovery leaves
+a stopped listener disabled until then or until the next boot.
+
 **Event-driven bootsyncd.** In a [50-second idle test](linux/tests/bootsync-events-2027-01-02.md)
 with no WLAN interface, the monitor returned from its wait 6 times instead of 50.
 Resident process CPU time fell from 4.294 to 0.679 ms. The monitor used 36 KiB

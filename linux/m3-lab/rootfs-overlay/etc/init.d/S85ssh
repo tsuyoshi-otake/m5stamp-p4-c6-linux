@@ -3,11 +3,8 @@
 # BusyBox ash in the RV32 NOMMU image does not implement `set -u`.
 set -e
 
-# NOMMU reserve gate (#50 round 4): a user-started restart must not leave
-# inetd/dropbear "user"-marked or their allocations can be gated.  Re-exec
-# once through run-system; ES_SYSMARK stops loops, and exec leaves no
-# second shell resident next to the marked copy.  Per-connection handlers
-# still clear the mark via the inetd.conf wrapper.
+# Keep preparation system-side even on a manual restart (#50). PID 1 owns
+# the listener and the inetd.conf wrapper clears the mark for each session.
 if [ -z "${ES_SYSMARK:-}" ] && [ -x /usr/sbin/run-system ]; then
 	ES_SYSMARK=1 exec /usr/sbin/run-system "$0" "$@"
 fi
@@ -15,17 +12,6 @@ fi
 # Observe-only hostkey markers (no key material / fingerprint / base64).
 es_hk() {
 	printf '%s\n' "$1"
-}
-
-# BusyBox in this image has no pidof; scan /proc instead.
-inetd_running() {
-	for c in /proc/[0-9]*/comm; do
-		# read is a builtin: $(cat) would fork a ~500 KB BusyBox per process.
-		n=""
-		read -r n 2>/dev/null < "$c" || continue
-		[ "$n" = "inetd" ] && return 0
-	done
-	return 1
 }
 
 # ssh_password_auth=no in config.txt switches Dropbear to keys only (#25), but
@@ -48,17 +34,43 @@ password_auth_off() {
 }
 
 LOCK=/run/.es-ssh.lock
+REQUEST=/run/.es-inetd-request
+STOPPED=/run/.es-inetd-stopped
 
-start() {
-	# start and the backgrounded restart from S40network may overlap; serialize.
-	if ! mkdir "$LOCK" 2>/dev/null; then
-		return 0
-	fi
-	rc=0
-	start_locked || rc=$?
-	rmdir "$LOCK" 2>/dev/null || true
-	return $rc
+# Only root can change the requested state. Every publication is an atomic
+# rename from our private directory on /run. PID 1 accepts two literal modes.
+[ "$(exec /usr/bin/id -u)" = 0 ] || exit 1
+umask 077
+case "${1:-start}" in
+	start|restart|reload|stop) ;;
+	*) echo "Usage: $0 {start|stop|restart|reload}" >&2; exit 1 ;;
+esac
+attempt=0
+while ! mkdir "$LOCK" 2>/dev/null; do
+	[ "$attempt" -lt 5 ] && [ -d "$LOCK" ] || exit 1
+	attempt=$((attempt + 1))
+	sleep 1
+done
+# LOCK is a fixed, root-owned private directory on /run. Dropbear
+# may leave auxiliary files there, including when key creation fails.
+cleanup() {
+	rm -rf /run/.es-ssh.lock
 }
+trap cleanup EXIT
+trap 'exit 1' INT TERM HUP
+
+case "${1:-start}" in
+	stop)
+		# Only PID 1 can safely signal its own, unreaped child.
+		: > "$STOPPED"
+		rm -f "$REQUEST"
+		kill -HUP 1
+		exit 0 ;;
+	restart|reload)
+		# S40network calls restart for link recovery. An intentional
+		# stop lasts until an explicit start, even after reconnection.
+		[ ! -f "$STOPPED" ] || exit 0 ;;
+esac
 
 start_locked() {
 	if [ ! -x /usr/sbin/inetd ]; then
@@ -72,24 +84,19 @@ start_locked() {
 	# Regenerate Ed25519 host key every boot.  Do not use dropbear -R per
 	# connection (that would rotate the key on every accept).
 	if [ ! -s "$KEY" ]; then
-		# BusyBox wc may print leading spaces; strip them.
 		es_hk "ES_HOSTKEY GEN_BEGIN"
-		umask 077
-		TMPKEY="$KEY.$$"
-		rm -f "$TMPKEY"
+		TMPKEY="$LOCK/hostkey"
 		if ! dropbearkey -t ed25519 -f "$TMPKEY" >/dev/null 2>&1; then
-			rm -f "$TMPKEY"
 			es_hk "ES_HOSTKEY GEN_FAIL"
 			return 1
 		fi
-		mv -f "$TMPKEY" "$KEY"
-		es_hk "ES_HOSTKEY GEN_OK"
-
-		if [ ! -s "$KEY" ]; then
+		if [ ! -s "$TMPKEY" ]; then
 			es_hk "ES_HOSTKEY NONEMPTY_FAIL"
 			return 1
 		fi
-		chmod 600 "$KEY" 2>/dev/null || true
+		chmod 600 "$TMPKEY"
+		mv -f "$TMPKEY" "$KEY"
+		es_hk "ES_HOSTKEY GEN_OK"
 	fi
 	es_hk "ES_HOSTKEY NONEMPTY_OK"
 
@@ -97,42 +104,29 @@ start_locked() {
 	mount -o remount,gid=5,mode=620,ptmxmode=0666 /dev/pts 2>/dev/null || true
 	echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true
 
-	# inetd listens on 0.0.0.0:22.  Do not gate on a network interface name:
-	# this port's STA iface has been wlan0, upstream esp-hosted may use
-	# ethsta0, and either may appear after this script runs.
-	if ! inetd_running; then
-		es_hk "ES_HOSTKEY INETD_START"
-		INETD_CONF=/etc/inetd.conf
-		if password_auth_off; then
-			sed 's| -u /usr/sbin/dropbear |&-s |' /etc/inetd.conf > /run/inetd.conf
-			INETD_CONF=/run/inetd.conf
-			printf '%s\n' "M3-lab: starting key-only Dropbear on TCP/22 (ssh_password_auth=no)"
-		else
-			printf '%s\n' "M3-lab: starting password-enabled Dropbear on TCP/22"
-		fi
-		# Respawn inetd if it is ever killed (e.g. by the OOM killer).
-		respawn -- /usr/sbin/inetd -f -R 10 "$INETD_CONF" &
-		echo $! > /run/.es-inetd-sup
-	else
+	# A valid existing request covers both running and restart-delay states.
+	# Do not reset the backoff, swap authentication or trigger a new listener.
+	if [ -f "$REQUEST" ]; then
 		es_hk "ES_HOSTKEY INETD_ALREADY"
-		printf '%s\n' "M3-lab: inetd already running"
+		return 0
 	fi
+
+	mode=normal
+	if password_auth_off; then
+		sed 's| -u /usr/sbin/dropbear |&-s |' /etc/inetd.conf > "$LOCK/config"
+		grep -q ' -u /usr/sbin/dropbear -s -i -g ' "$LOCK/config" || return 1
+		mv -f "$LOCK/config" /run/inetd.conf
+		mode=keys
+		printf '%s\n' "M3-lab: starting key-only Dropbear on TCP/22 (ssh_password_auth=no)"
+	else
+		printf '%s\n' "M3-lab: starting password-enabled Dropbear on TCP/22"
+	fi
+	printf '%s\n' "$mode" > "$LOCK/request"
+	rm -f "$STOPPED"
+	mv -f "$LOCK/request" "$REQUEST"
+	# PID 1 may still be waiting for rcS. Never wait for an acknowledgement.
+	kill -HUP 1
+	es_hk "ES_HOSTKEY INETD_START"
 }
 
-restart() {
-	if ! inetd_running; then
-		start
-	fi
-}
-
-case "${1:-start}" in
-	start) start ;;
-	restart|reload) restart ;;
-	stop)
-		s=""
-		read -r s 2>/dev/null < /run/.es-inetd-sup || true
-		[ -n "$s" ] && kill "$s" 2>/dev/null || true
-		rm -f /run/.es-inetd-sup
-		killall inetd 2>/dev/null || true ;;
-	*) echo "Usage: $0 {start|stop|restart|reload}" >&2; exit 1 ;;
-esac
+start_locked

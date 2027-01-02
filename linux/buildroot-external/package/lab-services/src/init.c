@@ -5,6 +5,8 @@
 #include "watch-io.h"
 #include <linux/reboot.h>
 #include <signal.h>
+#include <stdint.h>
+#include <sys/stat.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
@@ -246,6 +248,100 @@ static void run(struct table *t, enum action type)
 	}
 }
 
+/* The only dynamic job is the SSH listener. S85ssh publishes a private
+ * file after preparing its key and configuration. No PID, command or
+ * argument is ever read from that file. Keep this child out of inittab
+ * replacement so reloading unrelated jobs cannot detach the listener. */
+enum auth { OFF, NORMAL, KEYS };
+static struct {
+	pid_t pid;
+	ino_t inode;
+	enum auth wanted;
+	int stopping;
+	uint64_t retry;
+} ssh;
+
+static uint64_t now_ms(void)
+{
+#ifdef BOOTSYNC_RV32
+	long long ts[2];
+	if (syscall(SYS_clock_gettime64, CLOCK_MONOTONIC, ts)) _exit(1);
+	return ts[0] * 1000ULL + (unsigned)ts[1] / 1000000U;
+#else
+	struct timespec ts;
+	if (clock_gettime(CLOCK_MONOTONIC, &ts)) _exit(1);
+	return ts.tv_sec * 1000ULL + ts.tv_nsec / 1000000;
+#endif
+}
+
+static enum auth requested(ino_t *inode)
+{
+	struct stat st;
+	char text[8];
+	enum auth mode = OFF;
+	int fd = open("/run/.es-inetd-request", O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+	if (fd < 0) return OFF;
+	if (!fstat(fd, &st) && S_ISREG(st.st_mode) && !st.st_uid &&
+	    (st.st_mode & 07777) == 0600 && st.st_nlink == 1) {
+		ssize_t n = read(fd, text, sizeof(text));
+		if (n == 7 && !memcmp(text, "normal\n", 7)) mode = NORMAL;
+		if (n == 5 && !memcmp(text, "keys\n", 5)) mode = KEYS;
+		if (mode) *inode = st.st_ino;
+	}
+	close(fd);
+	return mode;
+}
+
+static void select_ssh(enum auth wanted, ino_t inode)
+{
+	if (wanted == ssh.wanted && inode == ssh.inode) return;
+	/* A quick stop/start can coalesce into one SIGHUP. A replacement
+	 * inode is a new request even when its auth mode is unchanged. */
+	if (ssh.pid > 1 && !ssh.stopping) {
+		ssh.stopping = 1;
+		kill(ssh.pid, SIGTERM);
+	}
+	ssh.wanted = wanted;
+	ssh.inode = inode;
+	if (!wanted) ssh.retry = 0;
+}
+
+static void refresh_ssh(void)
+{
+	ino_t inode = 0;
+	enum auth wanted = requested(&inode);
+	select_ssh(wanted, inode);
+}
+
+static void supervise_ssh(void)
+{
+	if (!ssh.wanted || ssh.pid > 0) return;
+	if (ssh.retry) {
+		if (now_ms() < ssh.retry) return;
+		/* A stop may have raced the retry timeout. */
+		refresh_ssh();
+		if (!ssh.wanted) return;
+	}
+	struct job j = {0};
+	strcpy(j.command, ssh.wanted == KEYS ? "/usr/sbin/inetd -f -R 10 /run/inetd.conf"
+					     : "/usr/sbin/inetd -f -R 10 /etc/inetd.conf");
+	ssh.pid = start(&j);
+	ssh.retry = ssh.pid > 0 ? 0 : now_ms() + 2000;
+}
+
+/* Sleep indefinitely when healthy. A failed listener must not delay
+ * another job, nor can an unrelated SIGCHLD shorten either backoff. */
+static int wait_jobs(uint64_t normal, int paused)
+{
+	if (paused || (!normal && !ssh.retry)) return wait_signal(EVENTS, NULL);
+	uint64_t due = normal;
+	if (!due || (ssh.retry && ssh.retry < due)) due = ssh.retry;
+	uint64_t now = now_ms();
+	unsigned left = due > now ? (unsigned)(due - now) : 0;
+	const long long timeout[2] = {left / 1000, (left % 1000) * 1000000};
+	return wait_signal(EVENTS, timeout);
+}
+
 static int reap(struct table *t)
 {
 	int retry = 0;
@@ -253,6 +349,12 @@ static int reap(struct table *t)
 		pid_t pid = waitpid(-1, NULL, WNOHANG);
 		if (pid < 0 && errno == EINTR) continue;
 		if (pid <= 0) return retry;
+		if (pid == ssh.pid) {
+			ssh.pid = 0;
+			if (!ssh.stopping && ssh.wanted) ssh.retry = now_ms() + 2000;
+			ssh.stopping = 0;
+			continue;
+		}
 		for (unsigned i = 0; i < t->n; ++i) {
 			if (t->jobs[i].pid == pid) {
 				t->jobs[i].pid = 0;
@@ -307,6 +409,7 @@ static void finish(struct table *t, int sig)
 		if (!restart) return;
 	}
 	/* Keep bootsyncd alive until rcK has drained a pending boot drive. */
+	select_ssh(OFF, 0);
 	run(t, SHUTDOWN);
 	kill(-1, SIGTERM);
 	sync();
@@ -340,7 +443,6 @@ int main(int argc, char **argv, char **envp)
 	setsid();
 	sane_terminal();
 	struct table jobs;
-	const long long second[2] = {1, 0};
 	while (load(&jobs, "/etc/inittab")) {
 		write_all(2, "init: cannot read /etc/inittab\n");
 		delay_one_second();
@@ -348,18 +450,22 @@ int main(int argc, char **argv, char **envp)
 	run(&jobs, SYSINIT);
 	run(&jobs, WAIT);
 	run(&jobs, ONCE);
-	int retry = 0, paused = 0;
+	/* No acknowledgement during rcS: it runs synchronously above. */
+	refresh_ssh();
+	uint64_t retry = 0;
+	int paused = 0;
 	for (;;) {
-		retry |= reap(&jobs);
-		if (!retry && !paused) retry = supervise(&jobs);
-		/* No timer when healthy. During backoff leave SIGCHLD pending
-		 * so unrelated child exits cannot shorten the one-second delay. */
-		int sig = wait_signal(retry && !paused ? EVENTS & ~EVENT(SIGCHLD) : EVENTS,
-				      retry && !paused ? second : NULL);
+		if (reap(&jobs) && !retry) retry = now_ms() + 1000;
+		if (!paused) {
+			if (!retry || now_ms() >= retry)
+				retry = supervise(&jobs) ? now_ms() + 1000 : 0;
+			supervise_ssh();
+		}
+		int sig = wait_jobs(retry, paused);
 		if (sig < 0) {
-			if (errno == EAGAIN) retry = 0;
-			else if (errno != EINTR) delay_one_second();
+			if (errno != EAGAIN && errno != EINTR) delay_one_second();
 		} else if (sig == SIGHUP) {
+			refresh_ssh();
 			if (reload(&jobs, "/etc/inittab")) write_all(2, "init: invalid reload\n");
 		} else if (sig == SIGINT) run(&jobs, CAD);
 		else if (sig == SIGTSTP) paused = 1;

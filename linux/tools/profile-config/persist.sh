@@ -2,7 +2,8 @@
 # Only included in a disposable emulator's boot image.
 exec >/dev/ttyS0 2>/dev/null
 fail() { echo "MB_FAIL $1"; exit 1; }
-[ -f /run/.es-inetd-sup ] || fail init
+# Accept both the historical respawn image and the PID 1 listener.
+[ -f /run/.es-inetd-request ] || [ -f /run/.es-inetd-sup ] || fail init
 [ ! -e /run/.boot-nosave ] || fail nosave
 umask 077
 sleep 2

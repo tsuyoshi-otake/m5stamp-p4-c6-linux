@@ -125,9 +125,10 @@ M3-lab の `init`、`inetd`、`syslogd`、`udhcpc`、`udhcpd` は `lab-services`
 `linux/tools/profile-services` は使い捨てゲスト専用。STA の更新・解放・再取得と SoftAP の
 /24・/27 を別途検証し、通信試験と標準フックの測定を区別する。SDIO の通過だけで Wi-Fi 接続済みとしない。
 
-監視プログラムは [respawn の比較手順](linux/tests/respawn-2027-01-02.md)に従う。
-端末が起動しても SSH の動作を別途検査する。計測の開始時と終了時に
-`respawn` と `inetd` の両方が存在し、同じ子 PID を監視していることを確認する。
+SSH は [PID 1 監視の測定手順](linux/tools/profile-ssh/README.md)に従う。
+`inetd` が PID 1 直下に1つあり、SSH 専用の `respawn` がないことを確認する。
+異常終了、意図した停止、再接続、鍵限定ログインを端末の試験とは別に検査する。
+自動実行用には [汎用 respawn の比較手順](linux/tests/respawn-2027-01-02.md)を使う。
 `binfmt_flat: reloc outside program` がある起動は測定から外し、リンク方法を確認する。
 
 `bootsyncd` の常駐部を変更したら [監視中の計測手順](linux/tests/bootsyncd-2027-01-02.md) に従い、

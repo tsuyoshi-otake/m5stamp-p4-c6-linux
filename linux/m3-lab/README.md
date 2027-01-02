@@ -68,8 +68,11 @@ obtain a DHCP lease (or a documented static lab address) and accept an
 Connect as `m5`.  Root logs in by key only (`dropbear -g`), and only after a
 `root_authorized_keys` file is put on the drive (#37).
 
-`S85ssh` starts inetd on `0.0.0.0:22` without waiting for `wlan0`
-or `ethsta0`.
+`S85ssh` prepares the host key and authentication mode. PID 1 starts inetd on
+`0.0.0.0:22` after rcS without waiting for `wlan0` or `ethsta0`. After a crash it
+waits two seconds before trying again. An explicit `/etc/init.d/S85ssh stop`
+suppresses automatic restarts and the watchdog's missing-listener check
+until `/etc/init.d/S85ssh start` or reboot.
 
 ### Non-gating: DUT loopback `dbclient`
 
