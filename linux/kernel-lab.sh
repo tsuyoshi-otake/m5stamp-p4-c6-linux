@@ -10,12 +10,16 @@ out=$base/${variant//,/_}
 mkdir -p "$out"
 export ES_BOARD=stamp-p4
 export NOMMU_POOL_BESTFIT=1 NOMMU_USER_RESERVE=1 NOMMU_SYSTEM_MARK=1
-unset P4_KERNEL_TRIM
+unset P4_KERNEL_TRIM P4_KERNEL_LAB
 case "$variant" in
+	baseline) ;;
 	bfq|kyber|both) export P4_KERNEL_TRIM=$variant ;;
+	bfq,*|kyber,*|both,*)
+		export P4_KERNEL_TRIM=${variant%%,*}
+		export P4_KERNEL_LAB=${variant#*,}
+		[[ -n "$P4_KERNEL_LAB" ]] || exit 2 ;;
+	*) export P4_KERNEL_LAB=$variant ;;
 esac
-export P4_KERNEL_LAB=$variant
-case "$variant" in baseline|bfq|kyber|both) unset P4_KERNEL_LAB ;; esac
 if [[ ",$variant," == *,exports,* ]]; then
 	nm=$base/baseline/buildroot/host/bin/riscv32-buildroot-linux-uclibc-nm
 	keep=$(python3 tools/kernel-exports.py "$base/baseline/buildroot/target/lib/modules" "$out" --nm "$nm")
