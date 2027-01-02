@@ -9,6 +9,7 @@ import subprocess
 
 # A group may have only one active setting.
 GROUPS = [
+    {'irqcost': dict(PROC_FS='y')},
     {'smallfirst': dict(NOMMU_USERSPACE_POOL='y')},
     {'rxpair': dict(MMC='y')},
     {'rxguard': dict(MMC='y')},

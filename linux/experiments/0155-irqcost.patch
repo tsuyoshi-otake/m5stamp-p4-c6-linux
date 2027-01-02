@@ -1,0 +1,123 @@
+--- a/kernel/irq/irqdesc.c
++++ b/kernel/irq/irqdesc.c
+@@ -665,6 +665,94 @@
+ 
+ #endif /* !CONFIG_SPARSE_IRQ */
+ 
++/* Trial-only per-hart service time. Track nested dispatch separately
++ * to avoid counting hard IRQs twice when they interrupt softirq work. */
++#include <linux/proc_fs.h>
++#include <linux/seq_file.h>
++#include <linux/sched/clock.h>
++
++#define P4_IRQ_LIMIT 64
++#define P4_BINS 16
++struct p4_service {
++	u64 ns;
++	u32 count, max_ns, bins[P4_BINS], version;
++};
++
++static DEFINE_PER_CPU(struct p4_service, p4_cost[P4_IRQ_LIMIT + 1 + NR_SOFTIRQS]);
++static DEFINE_PER_CPU(u64, p4_accounted);
++
++void p4_time_action(unsigned int vec, struct softirq_action *work);
++static void p4_measure(unsigned int key, struct irq_desc *desc,
++		       struct softirq_action *work)
++{
++	struct p4_service *cost;
++	unsigned long flags;
++	u64 enter, before, elapsed, nested;
++	u32 ns;
++
++	local_irq_save(flags);
++	before = *this_cpu_ptr(&p4_accounted);
++	enter = sched_clock();
++	local_irq_restore(flags);
++	if (work)
++		work->action();
++	else
++		generic_handle_irq_desc(desc);
++	local_irq_save(flags);
++	elapsed = sched_clock() - enter;
++	nested = *this_cpu_ptr(&p4_accounted) - before;
++	elapsed -= min(elapsed, nested);
++	*this_cpu_ptr(&p4_accounted) += elapsed;
++	cost = &(*this_cpu_ptr(&p4_cost))[key];
++	ns = min_t(u64, elapsed, U32_MAX);
++	WRITE_ONCE(cost->version, cost->version + 1);
++	smp_wmb();
++	cost->ns += elapsed;
++	cost->count++;
++	cost->max_ns = max(cost->max_ns, ns);
++	cost->bins[min_t(unsigned int, fls(ns / 1000), P4_BINS - 1)]++;
++	smp_wmb();
++	WRITE_ONCE(cost->version, cost->version + 1);
++	local_irq_restore(flags);
++}
++
++void p4_time_action(unsigned int vec, struct softirq_action *work)
++{
++	p4_measure(P4_IRQ_LIMIT + 1 + vec, NULL, work);
++}
++
++static int p4_service_show(struct seq_file *out, void *v)
++{
++	unsigned int cpu, key, bin;
++	for_each_possible_cpu(cpu) {
++		for (key = 0; key < P4_IRQ_LIMIT + 1 + NR_SOFTIRQS; key++) {
++			struct p4_service *p = &per_cpu(p4_cost, cpu)[key], snapshot;
++			u32 seq;
++
++			do {
++				seq = READ_ONCE(p->version);
++				smp_rmb();
++				snapshot = *p;
++				smp_rmb();
++			} while ((seq & 1) || seq != READ_ONCE(p->version));
++			if (!snapshot.count)
++				continue;
++			seq_printf(out, "%u %u %u %llu %u", cpu, key,
++				   snapshot.count, snapshot.ns, snapshot.max_ns);
++			for (bin = 0; bin < P4_BINS; bin++)
++				seq_printf(out, " %u", snapshot.bins[bin]);
++			seq_putc(out, '\n');
++		}
++	}
++	return 0;
++}
++
++static int __init p4_service_init(void)
++{
++	return proc_create_single("p4_service", 0400, NULL, p4_service_show) ? 0 : -ENOMEM;
++}
++late_initcall(p4_service_init);
++
+ int handle_irq_desc(struct irq_desc *desc)
+ {
+ 	struct irq_data *data;
+@@ -676,7 +764,10 @@
+ 	if (WARN_ON_ONCE(!in_hardirq() && irqd_is_handle_enforce_irqctx(data)))
+ 		return -EPERM;
+ 
+-	generic_handle_irq_desc(desc);
++	if (in_hardirq())
++		p4_measure(min_t(unsigned int, data->irq, P4_IRQ_LIMIT), desc, NULL);
++	else
++		generic_handle_irq_desc(desc);
+ 	return 0;
+ }
+ 
+--- a/kernel/softirq.c
++++ b/kernel/softirq.c
+@@ -619,7 +619,10 @@
+ 		kstat_incr_softirqs_this_cpu(vec_nr);
+ 
+ 		trace_softirq_entry(vec_nr);
+-		h->action();
++		{
++			extern void p4_time_action(unsigned int, struct softirq_action *);
++			p4_time_action(vec_nr, h);
++		}
+ 		trace_softirq_exit(vec_nr);
+ 		if (unlikely(prev_count != preempt_count())) {
+ 			pr_err("huh, entered softirq %u %s %p with preempt_count %08x, exited with %08x?\n",

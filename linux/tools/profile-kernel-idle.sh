@@ -33,6 +33,15 @@ K $1 ticks $ticks"
 K $1 $key $val" ;;
 		esac
 	done < /proc/stat
+	if [ -r /proc/softirqs ]; then
+		while read -r kind left right rest; do
+			case "$kind" in
+				TIMER:|NET_RX:|NET_TX:|BLOCK:|RCU:|HRTIMER:)
+					sample="$sample
+K $1 soft_${kind%:} $left $right" ;;
+			esac
+		done < /proc/softirqs
+	fi
 	while read -r key val _; do
 		case "$key" in
 			MemTotal:|MemFree:|MemAvailable:|Slab:|SReclaimable:|SUnreclaim:|KernelStack:)
