@@ -1,0 +1,25 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Test-only. Run in a disposable P4 guest, never on a live board.
+[ "$interface" = lo ] || exit 1
+case "$1" in
+ bound|renew)
+   if [ "$ip" != 127.0.0.2 ] || [ "$subnet" != 255.255.255.0 ] ||
+     [ "$router" != 127.0.0.1 ] || [ "$dns" != 127.0.0.1 ] || [ "$lease" != 3600 ];then
+     echo invalid >> /run/c-events
+     exit 1
+   fi ;;
+esac
+/usr/lib/board/lease-apply "$1" || exit 1
+case "$1" in
+ bound|renew)
+   grep -qx 'ip_address=127.0.0.2' /run/status.txt || exit 1
+   grep -qx 'nameserver 127.0.0.1 # lo' /etc/resolv.conf || exit 1 ;;
+ deconfig)
+   grep -qx 'status=DISCONNECTED' /run/status.txt || exit 1
+   if grep -q '# lo$' /etc/resolv.conf; then exit 1;fi ;;
+esac
+# Restore only the fixture transport, which also uses the managed interface.
+# The teardown has removed the peer address from lo.
+if [ "$1" = deconfig ]; then ifconfig lo 127.0.0.1 netmask 255.255.255.0 up || exit 1; fi
+echo "$1" >>/run/c-events

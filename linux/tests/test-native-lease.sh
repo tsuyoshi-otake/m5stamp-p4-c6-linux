@@ -11,6 +11,7 @@ mkdir -p etc tmp run sys/class/net/wlan0 sys/kernel/board proc/net \
 	usr/share/udhcpc/default.script.d usr/sbin
 cat > mock.c <<'C'
 #include <arpa/inet.h>
+#include <errno.h>
 #include <assert.h>
 #include <fcntl.h>
 #include <net/if.h>
@@ -61,13 +62,19 @@ static int mock_ioctl(int fd, unsigned long op, void *arg)
 	}
 	return 0;
 }
+static ssize_t mock_write(int fd, const void *data, size_t len)
+{
+	if (getenv("FAIL_WRITE")) { errno = EIO; return -1; }
+	return write(fd, data, getenv("SHORT_WRITE") && len > 3 ? 3 : len);
+}
+#define write mock_write
 #define ROOT "."
 #define socket open_mock
 #define ioctl mock_ioctl
 #include "lease-apply.c"
 C
 "${CC:-cc}" -std=gnu11 -D_GNU_SOURCE -Os -Wall -Wextra -Werror \
-	-I"$linux/buildroot-external/package/lab-services/src" mock.c -o hook
+	-I"$linux/buildroot-external/package/lab-services/src" -I"$linux/buildroot-external/package/bootsyncd/src" mock.c -o hook
 
 script=usr/share/udhcpc/default.script
 cp "$linux/m3-lab/rootfs-overlay/usr/share/udhcpc/default.script.d/01status" "$script.d"
@@ -97,7 +104,7 @@ unset staticroutes ipv6
 export interface=wlan0 ip=192.0.2.12 subnet=255.255.255.0 broadcast=192.0.2.255
 export router='192.0.2.1 192.0.2.2' dns='192.0.2.53 192.0.2.54'
 export domain=unused.test search='lab.test test'
-(umask 077; ./hook bound)
+(umask 077; SHORT_WRITE=1 ./hook bound)
 test ! -e fallback
 test -L etc/resolv.conf
 test "$(stat -c %a tmp/resolv.conf)" = 644
@@ -164,6 +171,39 @@ diff -u expected tmp/resolv.conf
 if FAIL_IP=1 ./hook renew; then exit 1; fi
 grep -Fxq 'status=DISCONNECTED' run/status.txt
 : >calls
+for bad in 'a/b' 'wlan0#extra' '0123456789abcdef' ''; do
+	if interface=$bad ./hook bound; then exit 1; fi
+done
+test ! -s calls
+oversized=$(printf '%03000d' 0)
+if ip="192.0.2.12$oversized" ./hook renew; then exit 1; fi
+test ! -s calls
+cp tmp/resolv.conf preserved
+cp run/status.txt old_status
+cp run/.last_status old_key
+FAIL_WRITE=1 ./hook bound
+cmp preserved tmp/resolv.conf
+cmp old_status run/status.txt
+cmp old_key run/.last_status
+test -z "$(find tmp run -name '*.tmp.*')"
+: >calls
+staticroutes="0.0.0.0/0 192.0.2.10 $oversized" dns="192.0.2.1 $oversized" ./hook bound
+if grep -E '^(add|del) ' calls; then exit 1; fi
+cmp preserved tmp/resolv.conf
+grep -Fxq 'status=CONNECTED' run/status.txt
+: >calls
+ipv6=1 ./hook renew
+grep -Fxq 'renew wlan0 192.0.2.12' fallback
+touch usr/sbin/avahi-autoipd
+chmod +x usr/sbin/avahi-autoipd
+./hook leasefail
+grep -Fxq 'leasefail wlan0 192.0.2.12' fallback
+rm -f usr/sbin/avahi-autoipd
+chmod -x "$script.d/01status"
+./hook deconfig
+grep -Fxq 'deconfig wlan0 192.0.2.12' fallback
+chmod +x "$script.d/01status"
+test ! -s calls
 touch "$script.d/90extra"
 chmod +x "$script.d/90extra"
 ./hook bound

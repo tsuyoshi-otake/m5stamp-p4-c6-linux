@@ -2,7 +2,9 @@
 /* M3-lab IPv4 lease hook. Keep the original script for installations with
  * extra hooks, Avahi or IPv6. A stock lease needs no further processes. */
 #include <arpa/inet.h>
-#include <dirent.h>
+#include <sys/syscall.h>
+#include <stddef.h>
+#include "watch-io.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <net/if.h>
@@ -25,29 +27,89 @@
 
 static const char *iface;
 
+static char **environment;
+
+static const char *lookup(const char *name)
+{
+	size_t n = strlen(name);
+	for (char **v = environment; *v; ++v)
+		if (!strncmp(*v, name, n) && (*v)[n] == '=') return *v + n + 1;
+	return NULL;
+}
+
 static const char *value(const char *name, const char *fallback)
 {
-	const char *p = getenv(name);
+	const char *p = lookup(name);
 	return p && *p ? p : fallback;
+}
+
+/* Use getdents64 directly rather than allocating a DIR buffer. Hand off
+ * to the system script whenever the installed hook set is uncertain. */
+static int stock_directory(int fd)
+{
+	struct entry {
+		uint64_t inode;
+		int64_t offset;
+		uint16_t len;
+		unsigned char type;
+		char name[];
+	};
+	_Alignas(struct entry) char block[1024];
+	int found = 0;
+	for (;;) {
+		long n = syscall(SYS_getdents64, fd, block, sizeof(block));
+		if (n < 0 && errno == EINTR) continue;
+		if (n <= 0) return !n && found;
+		for (long pos = 0; pos < n; ) {
+			struct entry *e = (void *)(block + pos);
+			size_t left = n - pos, head = offsetof(struct entry, name);
+			if (left <= head || e->len <= head || e->len > left ||
+			    !memchr(e->name, 0, e->len - head)) return 0;
+			pos += e->len;
+			if (e->name[0] == '.') continue;
+			struct stat st;
+			if (fstatat(fd, e->name, &st, 0)) return 0;
+			if (!S_ISREG(st.st_mode) || !(st.st_mode & 0111)) continue;
+			if (strcmp(e->name, "01status")) return 0;
+			found = 1;
+		}
+	}
 }
 
 static int custom_hooks(void)
 {
-	if (getenv("ipv6") || !access(ROOT "/usr/sbin/avahi-autoipd", X_OK))
+	if (lookup("ipv6") || !access(ROOT "/usr/sbin/avahi-autoipd", X_OK))
 		return 1;
-	DIR *d = opendir(SCRIPT ".d");
-	if (!d) return 1;
-	int found = 0, extra = 0;
-	struct dirent *ent;
-	while ((ent = readdir(d))) {
-		struct stat st;
-		if (*ent->d_name == '.' || fstatat(dirfd(d), ent->d_name, &st, 0) ||
-		    !S_ISREG(st.st_mode) || !(st.st_mode & 0111)) continue;
-		if (strcmp(ent->d_name, "01status")) extra = 1;
-		else found = 1;
+	int fd = open(SCRIPT ".d", O_DIRECTORY | O_RDONLY | O_CLOEXEC);
+	if (fd < 0) return 1;
+	int stock = stock_directory(fd);
+	close(fd);
+	return !stock;
+}
+
+/* Distinguish a clean EOF from I/O error or a line too long to preserve. */
+static int next_line(struct reader *in, char *text, size_t cap)
+{
+	size_t n = 0;
+	for (;;) {
+		if (in->pos == in->end) {
+			ssize_t got = read(in->fd, in->data, sizeof(in->data));
+			if (got < 0 && errno == EINTR) continue;
+			if (got < 0) return -1;
+			if (!got) {
+				if (!n) return 0;
+				break;
+			}
+			in->pos = 0;
+			in->end = got;
+		}
+		char c = in->data[in->pos++];
+		if (c == '\n') break;
+		if (!c || n + 1 >= cap) return -1;
+		text[n++] = c;
 	}
-	closedir(d);
-	return extra || !found;
+	text[n] = 0;
+	return 1;
 }
 
 static int ip4(struct sockaddr *dst, const char *text)
@@ -88,10 +150,10 @@ static void address(struct sockaddr *dst, uint32_t net)
  * integers. Leave other interfaces and directly connected subnets alone. */
 static void clear_routes(int fd, int classless)
 {
-	FILE *in = fopen(ROOT "/proc/net/route", "r");
-	if (!in) return;
+	struct reader in;
+	if (reader_open(&in, ROOT "/proc/net/route")) return;
 	char line[512];
-	while (fgets(line, sizeof(line), in)) {
+	while (next_line(&in, line, sizeof(line)) > 0) {
 		char *field[8], *save;
 		int i;
 		for (i = 0; i < 8; i++) {
@@ -110,7 +172,7 @@ static void clear_routes(int fd, int classless)
 		if (mask == 0xffffffffU) rt.rt_flags |= RTF_HOST;
 		ioctl(fd, SIOCDELRT, &rt);
 	}
-	fclose(in);
+	reader_close(&in);
 }
 
 static int routes(int fd)
@@ -120,8 +182,9 @@ static int routes(int fd)
 	int classless = list != NULL;
 	if (!list) list = value("router", NULL);
 	if (!list) return 0;
-	char *copy = strdup(list), *save, *word;
-	if (!copy) return -1;
+	char copy[2048], *save, *word;
+	if (strlen(list) >= sizeof(copy)) return -1;
+	strcpy(copy, list);
 	int rc = 0, metric = 1;
 	clear_routes(fd, classless);
 	for (word = strtok_r(copy, " \t", &save); word; word = strtok_r(NULL, " \t", &save)) {
@@ -144,30 +207,33 @@ static int routes(int fd)
 		if (strcmp(word, "0.0.0.0")) rt.rt_flags |= RTF_GATEWAY;
 		if (ioctl(fd, SIOCADDRT, &rt) && errno != EEXIST) rc = -1;
 	}
-	free(copy);
 	return rc;
 }
 
 /* Stage beside the target. In the lab /etc/resolv.conf is a read-only
  * symlink into /tmp. Replace its target, never the symlink itself. */
-static FILE *stage(const char *path, char *tmp, size_t size)
+static int stage(const char *path, char *tmp, size_t size)
 {
-	if (snprintf(tmp, size, "%s.XXXXXX", path) >= (int)size) return NULL;
-	int fd = mkstemp(tmp);
-	if (fd < 0) return NULL;
-	FILE *out = fdopen(fd, "w");
-	if (!out) { close(fd); unlink(tmp); }
-	return out;
+	int n = format_text(tmp, size, "%s.tmp.%ld", path, (long)getpid());
+	if (n < 0 || (size_t)n >= size) return -1;
+	return open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
 }
 
-static int publish(FILE *out, const char *tmp, const char *path, int bad)
+static int publish(int out, const char *tmp, const char *path, int bad)
 {
-	if (ferror(out) || fchmod(fileno(out), 0644)) bad = 1;
-	if (fclose(out) || bad || rename(tmp, path)) {
+	if (fchmod(out, 0644)) bad = 1;
+	if (close(out) || bad || rename(tmp, path)) {
 		unlink(tmp);
 		return -1;
 	}
 	return 0;
+}
+
+static int dns_line(int out, const char *type, const char *val)
+{
+	char line[1024];
+	int n = format_text(line, sizeof(line), "%s %s # %s\n", type, val, iface);
+	return n < 0 || n >= (int)sizeof(line) || write_all(out, line);
 }
 
 static int resolver(int active)
@@ -182,36 +248,38 @@ static int resolver(int active)
 		path = ROOT "/tmp/resolv.conf";
 	}
 	char tmp[512];
-	FILE *out = stage(path, tmp, sizeof(tmp));
-	if (!out) return -1;
-	FILE *in = fopen(path, "r");
-	int bad = !in && errno != ENOENT;
-	if (in) {
+	int out = stage(path, tmp, sizeof(tmp));
+	if (out < 0) return -1;
+	struct reader in;
+	int bad = 0;
+	if (reader_open(&in, path)) bad = errno != ENOENT;
+	else {
 		char line[1024], suffix[IFNAMSIZ + 3];
-		snprintf(suffix, sizeof(suffix), "# %s", iface);
+		format_text(suffix, sizeof(suffix), "# %s", iface);
 		size_t n = strlen(suffix);
-		while (fgets(line, sizeof(line), in)) {
-			size_t count = strcspn(line, "\n");
-			if (!line[count] && !feof(in)) { bad = 1; break; }
-			line[count] = 0;
-			if (count < n || strcmp(line + count - n, suffix)) fprintf(out, "%s\n", line);
+		int rc;
+		while ((rc = next_line(&in, line, sizeof(line))) > 0) {
+			size_t count = strlen(line);
+			if (count < n || strcmp(line + count - n, suffix))
+				bad |= write_all(out, line) || write_all(out, "\n");
 		}
-		if (ferror(in)) bad = 1;
-		fclose(in);
+		if (rc < 0) bad = 1;
+		reader_close(&in);
 	}
 	if (active) {
 		const char *search = value("search", value("domain", ""));
 		if (*search && !search[strspn(search, CHARS " ")])
-			fprintf(out, "search %s # %s\n", search, iface);
-		char *copy = strdup(value("dns", "")), *save;
-		if (!copy) bad = 1;
+			bad |= dns_line(out, "search", search);
+		char copy[1024], *save;
+		const char *dns = value("dns", "");
+		if (strlen(dns) >= sizeof(copy)) bad = 1;
 		else {
+			strcpy(copy, dns);
 			for (char *p = strtok_r(copy, " \t", &save); p; p = strtok_r(NULL, " \t", &save)) {
 				struct in_addr addr;
 				if (inet_pton(AF_INET, p, &addr) == 1)
-					fprintf(out, "nameserver %s # %s\n", p, iface);
+					bad |= dns_line(out, "nameserver", p);
 			}
-			free(copy);
 		}
 	}
 	return publish(out, tmp, path, bad);
@@ -219,19 +287,22 @@ static int resolver(int active)
 
 static void line_value(const char *path, char *text, size_t cap)
 {
-	FILE *in = fopen(path, "r");
-	if (in) {
-		if (fgets(text, cap, in)) text[strcspn(text, "\r\n")] = 0;
-		fclose(in);
+	struct reader in;
+	char buf[512];
+	if (reader_open(&in, path)) return;
+	if (next_line(&in, buf, sizeof(buf)) > 0) {
+		buf[strcspn(buf, "\r")] = 0;
+		if (strlen(buf) < cap) strcpy(text, buf);
 	}
+	reader_close(&in);
 }
 
 static void read_ssid(const char *conf, char *ssid, size_t cap)
 {
-	FILE *in = fopen(conf, "r");
-	if (!in) return;
+	struct reader in;
+	if (reader_open(&in, conf)) return;
 	char line[512];
-	while (fgets(line, sizeof(line), in)) {
+	while (next_line(&in, line, sizeof(line)) > 0) {
 		char *p = line + strspn(line, " \t");
 		if (strncmp(p, "ssid=", 5)) continue;
 		p += 5;
@@ -243,7 +314,7 @@ static void read_ssid(const char *conf, char *ssid, size_t cap)
 		if (*p && strlen(p) < cap) strcpy(ssid, p);
 		break;
 	}
-	fclose(in);
+	reader_close(&in);
 }
 
 /* Keep the existing status reader contract and change checkpoint. */
@@ -259,7 +330,7 @@ static int status(int active)
 	if (active) {
 		char file[256] = "", path[512];
 		line_value(ROOT "/run/.es-wpa-conf", file, sizeof(file));
-		if (*file == '/' && snprintf(path, sizeof(path), "%s%s", ROOT, file) < (int)sizeof(path))
+		if (*file == '/' && format_text(path, sizeof(path), "%s%s", ROOT, file) < (int)sizeof(path))
 			read_ssid(path, ssid, sizeof(ssid));
 	}
 	if (!strcmp(ssid, "none")) read_ssid(ROOT "/tmp/wpa_supplicant.conf", ssid, sizeof(ssid));
@@ -267,10 +338,10 @@ static int status(int active)
 	line_value(ROOT "/sys/kernel/board/wake_reason", wake, sizeof(wake));
 	line_value(ROOT "/proc/uptime", uptime, sizeof(uptime));
 	uptime[strcspn(uptime, " .")] = 0;
-	FILE *pool = fopen(ROOT "/sys/kernel/board/nommu_pool", "r");
-	if (pool) {
+	struct reader pool;
+	if (!reader_open(&pool, ROOT "/sys/kernel/board/nommu_pool")) {
 		char line[128];
-		while (fgets(line, sizeof(line), pool)) {
+		while (next_line(&pool, line, sizeof(line)) > 0) {
 			char *v = strchr(line, ' ');
 			if (!v) continue;
 			*v++ = 0;
@@ -281,55 +352,57 @@ static int status(int active)
 			if (!strcmp(line, "largest_free")) strcpy(largest, v);
 			if (!strcmp(line, "alloc_fail")) strcpy(fails, v);
 		}
-		fclose(pool);
+		reader_close(&pool);
 	}
 	char key[1408], old[1408] = "", tmp[512];
-	int n = snprintf(key, sizeof(key), "%s|%s|%s|%s|%s|sta|%s", state, ip, mask, gw, ssid, used);
+	int n = format_text(key, sizeof(key), "%s|%s|%s|%s|%s|sta|%s", state, ip, mask, gw, ssid, used);
 	if (n < 0 || n >= (int)sizeof(key)) return -1;
 	line_value(LAST, old, sizeof(old));
 	struct stat st;
 	if (!strcmp(old, key) && !stat(STATUS, &st) && st.st_size) return 0;
 	int lost = !access(ROOT "/run/.boot-nosave", F_OK);
 	if (lost) line_value(ROOT "/run/.boot-nosave", reason, sizeof(reason));
-	FILE *out = stage(STATUS, tmp, sizeof(tmp));
-	if (!out) return -1;
-	fprintf(out, "# Stamp-P4 Network Status\nstatus=%s\nwifi_mode=sta\nssid=%s\n"
+	int out = stage(STATUS, tmp, sizeof(tmp));
+	if (out < 0) return -1;
+	char text[2304];
+	n = format_text(text, sizeof(text), "# Stamp-P4 Network Status\nstatus=%s\nwifi_mode=sta\nssid=%s\n"
 		"ip_address=%s\nnetmask=%s\ngateway=%s\nmac_address=%s\nssh_command=%s%s\n"
 		"pool_used=%s\npool_largest_free=%s\npool_alloc_fail=%s\nwake_reason=%s\n"
 		"boot_save=%s%s\nupdated_at=uptime %ss\n", state, ssid, ip, mask, gw, mac,
 		active ? "ssh m5@" : "", ip, used, largest, fails, wake,
 		lost ? "NOT-SAVED: " : "", lost ? reason : "ok", uptime);
-	if (publish(out, tmp, STATUS, 0)) return -1;
+	if (publish(out, tmp, STATUS, n < 0 || n >= (int)sizeof(text) || write_all(out, text))) return -1;
 	out = stage(LAST, tmp, sizeof(tmp));
-	if (!out) return -1;
-	fprintf(out, "%s\n", key);
-	if (publish(out, tmp, LAST, 0)) return -1;
-	printf("[status] Runtime status updated: status=%s ip=%s\n", state, ip);
+	if (out < 0) return -1;
+	if (publish(out, tmp, LAST, write_all(out, key) || write_all(out, "\n"))) return -1;
+	format_text(text, sizeof(text), "[status] Runtime status updated: status=%s ip=%s\n", state, ip);
+	write_all(STDOUT_FILENO, text);
 	return 0;
 }
 
-int main(int argc, char **argv)
+int main(int argc, char **argv, char **envp)
 {
+	environment = envp;
 	if (argc != 2 || !*argv[1]) return 1;
 	iface = value("interface", "");
 	if (!*iface || strlen(iface) >= IFNAMSIZ || iface[strspn(iface, CHARS)]) return 1;
 	if (custom_hooks()) {
 		char *args[] = { SCRIPT, argv[1], NULL };
-		execve(SCRIPT, args, environ);
+		execve(SCRIPT, args, envp);
 		return 1;
 	}
 	umask(022);
 	int active = !strcmp(argv[1], "bound") || !strcmp(argv[1], "renew");
 	if (!active && strcmp(argv[1], "deconfig")) {
-		if (!strcmp(argv[1], "leasefail") && status(0)) perror("lease-apply: status");
+		if (!strcmp(argv[1], "leasefail") && status(0)) write_all(STDERR_FILENO, "lease-apply: status failed\n");
 		return 0;
 	}
 	int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
-	if (fd < 0 || assign(fd, active)) { perror("lease-apply: IPv4"); return 1; }
+	if (fd < 0 || assign(fd, active)) { write_all(STDERR_FILENO, "lease-apply: IPv4 failed\n"); return 1; }
 	/* A DNS, optional route or status error should not discard the lease. */
-	if (active && routes(fd)) perror("lease-apply: routes");
+	if (active && routes(fd)) write_all(STDERR_FILENO, "lease-apply: routes failed\n");
 	close(fd);
-	if (resolver(active)) perror("lease-apply: resolver");
-	if (status(active)) perror("lease-apply: status");
+	if (resolver(active)) write_all(STDERR_FILENO, "lease-apply: resolver failed\n");
+	if (status(active)) write_all(STDERR_FILENO, "lease-apply: status failed\n");
 	return 0;
 }

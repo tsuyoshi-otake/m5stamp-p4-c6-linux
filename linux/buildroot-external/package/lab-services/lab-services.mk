@@ -14,7 +14,7 @@ S05_ZBS ?= 0
 SYSINFO_ZBB ?= 0
 
 define LAB_SERVICES_BUILD_CMDS
-	set -e; for name in init inetd syslogd udhcpc udhcpd; do \
+	set -e; for name in init inetd syslogd udhcpc udhcpd lease-apply; do \
 		$(TARGET_CC) $(TARGET_CFLAGS) -D_GNU_SOURCE -std=gnu11 -Wall -Wextra -Werror \
 			-DBOOTSYNC_RV32 -Os -fPIC -ffreestanding -fno-stack-protector \
 			-msmall-data-limit=0 -mno-relax -mcmodel=medany -I$(LAB_SERVICES_COMMON) \
@@ -22,9 +22,6 @@ define LAB_SERVICES_BUILD_CMDS
 			$(LAB_SERVICES_COMMON)/start.S "$(@D)/$$name.c" \
 			-Wl,--start-group -lc -lgcc -Wl,--end-group; \
 	done
-	# The short-lived lease hook uses normal libc startup and environ.
-	$(TARGET_CC) $(TARGET_CFLAGS) -D_GNU_SOURCE -std=gnu11 -Wall -Wextra -Werror -Os \
-		$(TARGET_LDFLAGS) -o $(@D)/lease-apply $(@D)/lease-apply.c
 	# sysinfo is a one-shot reader using direct Linux syscalls.
 	$(TARGET_CC) $(TARGET_CFLAGS) $(LAB_SERVICES_CFG) -DM5_RV32 -DM5_NO_SPAWN \
 		-DINFO_ZBB=$(SYSINFO_ZBB) -ffreestanding -fno-builtin -fno-stack-protector \
