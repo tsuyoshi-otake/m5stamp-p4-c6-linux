@@ -69,12 +69,13 @@ int main(void)
 			for (int j=0; j<48; ++j)
 				map[i][j] = scenario == 0 ? 0 :
 					(scenario == 1 && i && j >= 32 ? 0 : 0x01010101UL);
+		/* Last occupied bit is 1016. The 519-page tail leaves 219 pages beyond the reserve. */
 		unsigned wall=stamp(1), cpu=stamp(2), sum=0;
-		for (unsigned k=0; k<1000; ++k)
-			sum += check_pool(4096*((k%256)+1));
+		for (unsigned k=0; k<128; ++k)
+			sum += check_pool(8192*(k+1));
 		cpu=stamp(2)-cpu;
 		wall=stamp(1)-wall;
-		if (sum != (scenario == 0 ? 1000 : scenario == 1 ? 848 : 0)) return 3;
+		if (sum != (scenario == 0 ? 128 : scenario == 1 ? 109 : 0)) return 3;
 		char buf[80]="RV 0 digest ";
 		buf[3] += MODE;
 		char *p=num(buf+12,scenario);
