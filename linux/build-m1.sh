@@ -421,6 +421,9 @@ rm -f -- \
 EOF
 fi
 
+if [[ ",${P4_KERNEL_LAB:-}," == *,rxguard,* ]]; then
+	cp "$script_dir/experiments/0055-rxguard.patch" "$external_root/package/esp-hosted-ng/"
+fi
 if [[ ",${P4_KERNEL_LAB:-}," == *,pace,* ]]; then
 	cp "$script_dir/experiments/0053-sdio-wait.patch" "$external_root/package/esp-hosted-ng/"
 fi

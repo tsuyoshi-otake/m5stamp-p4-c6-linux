@@ -1,0 +1,112 @@
+--- a/sdio/esp_sdio.c
++++ b/sdio/esp_sdio.c
+@@ -569,33 +569,39 @@
+ 	return 0;
+ }
+ 
++/* The producer advances while CMD52 reads the three bytes.  Never let
++ * a torn counter turn a backwards step into a near-1 MiB allocation.
++ */
++static unsigned int rx_rereads, rx_deferrals, rx_exhausted;
++module_param(rx_rereads, uint, 0444);
++module_param(rx_deferrals, uint, 0444);
++module_param(rx_exhausted, uint, 0444);
++
+ static int esp_get_len_from_slave(struct esp_sdio_context *context, u32 *rx_size, u8 is_lock_needed)
+ {
+-	u32 len;
+-	u32 temp;
++	u32 len, previous = 0, attempt;
+ 	int ret;
+ 
+-	ret = esp_read_counter(context, ESP_SLAVE_PACKET_LEN_REG, &len,
+-			       is_lock_needed);
+-	if (ret)
+-		return ret;
+-
+-	len &= ESP_SLAVE_LEN_MASK;
+-
+-	if (len >= context->rx_byte_count)
+-		len = (len + ESP_RX_BYTE_MAX - context->rx_byte_count) % ESP_RX_BYTE_MAX;
+-	else {
+-		/* Handle a case of roll over */
+-		temp = ESP_RX_BYTE_MAX - context->rx_byte_count;
+-		len = temp + len;
+-
+-		if (len > ESP_RX_BUFFER_SIZE) {
+-			esp_info("Len from slave[%d] exceeds max [%d]\n",
+-					len, ESP_RX_BUFFER_SIZE);
+-		}
+-	}
+-	*rx_size = len;
+-	return 0;
++	*rx_size = 0;
++	for (attempt = 0; attempt < 3; attempt++) {
++		if (attempt)
++			rx_rereads++;
++		ret = esp_read_counter(context, ESP_SLAVE_PACKET_LEN_REG, &len,
++				       is_lock_needed);
++		if (ret)
++			return ret;
++		len = (len - context->rx_byte_count) & ESP_SLAVE_LEN_MASK;
++		if (!len)
++			return 0;
++		if (len >= sizeof(struct esp_payload_header) &&
++		    len <= ESP_SDIO_RX_AGGR_SIZE && (len < 256 || previous == len)) {
++			*rx_size = len;
++			return 0;
++		}
++		previous = len;
++	}
++	rx_deferrals++;
++	return -EAGAIN;
+ }
+ 
+ 
+@@ -658,6 +664,8 @@
+ 
+ 
+ 		if (context->func) {
++			atomic_set(&context->adapter->state, ESP_CONTEXT_DISABLED);
++			cancel_work_sync(&context->adapter->if_rx_work);
+ 			deinit_sdio_func(context->func);
+ 			context->func = NULL;
+ 			context->adapter->dev = NULL;
+@@ -775,6 +783,7 @@
+ 
+ static struct sk_buff *read_packet(struct esp_adapter *adapter)
+ {
++	unsigned int retry = 0;
+ 	u32 len_from_slave, data_left, len_to_read, size, num_blocks;
+ 	u32 cmd53_len, first_cmd53_len;
+ 	int ret = 0;
+@@ -801,6 +810,7 @@
+ 		return NULL;
+ 	}
+ 
++retry_counter:
+ 	sdio_claim_host(context->func);
+ 
+ 	data_left = len_to_read = len_from_slave = num_blocks = 0;
+@@ -810,6 +820,21 @@
+ 	esp_info("BOOT_CMD53_RX: len=%u ret=%d\n", len_from_slave, ret);
+ 
+ 
++	if (ret == -EAGAIN) {
++		/* Stay in the serialized RX work, never queue a stale delayed
++		 * callback after removal. No bytes were consumed. */
++		sdio_release_host(context->func);
++		if (retry++ < 2) {
++			usleep_range(500, 1000);
++			if (READ_ONCE(context->func) &&
++			    atomic_read(&adapter->state) >= ESP_CONTEXT_RX_READY)
++				goto retry_counter;
++			return NULL;
++		}
++		rx_exhausted++;
++		esp_err("RX counter unstable\n");
++		return NULL;
++	}
+ 	if (ret || !len_from_slave) {
+ 		sdio_release_host(context->func);
+ 		return NULL;
