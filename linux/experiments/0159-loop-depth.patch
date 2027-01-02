@@ -1,0 +1,11 @@
+--- a/drivers/block/loop.c
++++ b/drivers/block/loop.c
+@@ -88,7 +88,7 @@
+ };
+ 
+ #define LOOP_IDLE_WORKER_TIMEOUT (60 * HZ)
+-#define LOOP_DEFAULT_HW_Q_DEPTH 128
++#define LOOP_DEFAULT_HW_Q_DEPTH 32
+ 
+ static DEFINE_IDR(loop_index_idr);
+ static DEFINE_MUTEX(loop_ctl_mutex);

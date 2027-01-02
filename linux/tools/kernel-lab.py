@@ -9,6 +9,7 @@ import subprocess
 
 # A group may have only one active setting.
 GROUPS = [
+    {'depth32': dict(BLK_DEV_LOOP='y')},
     {'zba': dict(RISCV_ISA_ZBA='y', TOOLCHAIN_HAS_ZBA='y', RISCV_ALTERNATIVE='y')},
     {'irqcost': dict(PROC_FS='y')},
     {'smallfirst': dict(NOMMU_USERSPACE_POOL='y')},
