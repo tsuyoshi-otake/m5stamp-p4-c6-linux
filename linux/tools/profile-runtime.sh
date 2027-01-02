@@ -1,5 +1,6 @@
 #!/bin/sh
 # On the board or in a P4 Linux guest: sh /tmp/profile-runtime.sh
+# For diagnostics, use sh /tmp/profile-runtime.sh sysinfo /previous [zbb-path]
 # For grouped reads, use sh /tmp/profile-runtime.sh batch [old-m5-config]
 # For the drive import helpers, use sh /tmp/profile-runtime.sh sync
 # For settings, use sh /tmp/profile-runtime.sh settings /tmp/fixture.txt
@@ -82,6 +83,29 @@ sample_memory() {
 		worker=
 	done
 }
+
+# Per-command warmup, three timed batches, then separate pool sampling.
+if [ "${1:-}" = sysinfo ]; then
+	old=${2:?path to the previous sysinfo}
+	fast=${3:-}
+	[ -x "$old" ] || exit 2
+	before() { "$old" >/dev/null; }
+	native() { /usr/sbin/sysinfo >/dev/null; }
+	zbb() { "$fast" >/dev/null; }
+	tasks="before native"
+	if [ -n "$fast" ]; then
+		[ -x "$fast" ] || exit 2
+		tasks="$tasks zbb"
+	fi
+	for round in 1 2 3; do
+		for task in $tasks; do run "$task" 10; done
+	done
+	# shellcheck disable=SC2086
+	sample_memory 8 $tasks
+	echo 'PASS sysinfo'
+	exit 0
+fi
+
 
 # Alternate individual reads and a batch against an isolated fixture.
 # Optional argument: pre-change m5-config for the individual reads.

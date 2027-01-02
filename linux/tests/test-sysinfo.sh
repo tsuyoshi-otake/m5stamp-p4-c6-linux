@@ -154,3 +154,20 @@ for t in crash log wifi; do
 	python3 "$tests/test-$t.py" "$src"
 done
 python3 "$tests/test-usb.py" "$src" "$linux/m3-lab/rootfs-overlay/usr/sbin/usb-lun"
+
+# Exercise the actual post-build replacement in a disposable root.
+TARGET_DIR=$root/target
+mkdir -p "$TARGET_DIR/usr/lib/board" "$TARGET_DIR/usr/sbin"
+cp "$linux/m3-lab/rootfs-overlay/usr/sbin/sysinfo" "$TARGET_DIR/usr/sbin/"
+sed -n '/^test -x .*board\/sysinfo"/,/^ln -sf .*sbin\/sysinfo"/p' \
+	"$linux/m3-lab/post-build.sh" > "$root/install"
+export TARGET_DIR
+if sh -e "$root/install"; then
+	echo 'post-build accepted a missing sysinfo' >&2
+	exit 1
+fi
+cp "$root/full" "$TARGET_DIR/usr/lib/board/sysinfo"
+sh -e "$root/install"
+test "$(readlink "$TARGET_DIR/usr/sbin/sysinfo")" = ../lib/board/sysinfo
+test -x "$TARGET_DIR/usr/sbin/sysinfo"
+echo 'PASS: sysinfo installation and missing executable check'

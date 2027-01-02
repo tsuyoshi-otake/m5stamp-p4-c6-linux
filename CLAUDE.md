@@ -95,6 +95,11 @@ Wi-Fi の接続条件が異なる測定や `init=/bin/sh` の測定を混ぜな�
 Enter だけでもシェルが起動する。起動済みのシェルは `exit` で閉じるまで残る。
 [未操作時の測定と再接続テスト](linux/tests/console-2027-01-02.md)を参照。
 
+M3-lab の `sysinfo` は post-build で `/usr/lib/board/sysinfo` を指す。
+変更時は `sh linux/tests/test-sysinfo.sh` と[ゲスト試験](linux/tools/profile-sysinfo/README.md)を実行する。
+[比較表](linux/tests/sysinfo-2027-01-02.md)と同様、計時と追加ピークの測定を分ける。
+`SYSINFO_ZBB=1` は Zbb 対応確認済みの P4 に限る。実機の診断出力は公開しない。
+
 M3-lab の `S05tmpfs` は post-build で `/usr/lib/board/s05tmpfs` を指す。旧シェルは比較用。
 変更時は `sh linux/tests/test-native-s05.sh` と[起動比較](linux/tools/profile-s05/README.md)を実行する。
 [結果](linux/tests/s05tmpfs-2027-01-02.md)と同じ初回・設定済みを区別し、保存の可否と

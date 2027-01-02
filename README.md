@@ -536,6 +536,13 @@ and return to standby. Open sessions stay open without an idle timeout.
 [Emulator measurements](linux/tests/console-2027-01-02.md) show 476 KiB
 saved when all local consoles are waiting for input.
 
+**Native sysinfo.** With no WLAN interface, ten calls on the M3-lab
+emulator took **226.812 → 33.966 ms**. CPU time fell by **86.3%**
+and peak additional NOMMU process memory fell from **1,104 to 36 KiB**.
+The default RV32IMAC version runs without external helpers and adds 4 KiB
+to the compressed filesystem. Hardware validation is pending.
+[Measurements, limits and optional Zbb results](linux/tests/sysinfo-2027-01-02.md)
+
 **Native S05tmpfs.** On a configured M3-lab emulator image,
 S05 took **1.937 → 1.683 s**. CPU time fell by **13.9%**
 and peak additional NOMMU process memory fell from **2,908 to 1,148 KiB**.
