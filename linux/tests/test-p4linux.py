@@ -41,6 +41,16 @@ P4 ~ # """ + "\n"
         self.assertTrue(emu.check_output("tab5", "hosted", log))
         self.assertFalse(emu.check_output("tab5", "hosted", log + emu.NETWORK))
         self.assertTrue(emu.check_output("tab5", "hosted", log + emu.NETWORK + "\nwlan0 did not appear"))
+        def strict(extra):
+            return emu.check_output("tab5", "hosted", log + emu.NETWORK + "\n" + extra,
+                                    require_dhcp=True)
+        ap = "P4 M3-lab: SoftAP started [redacted]\n"
+        dhcp = "P4 M3-lab: udhcpd ready on wlan0 (192.168.4.1)\n"
+        self.assertFalse(strict(dhcp + ap))
+        self.assertTrue(strict(ap))
+        self.assertTrue(strict(ap + dhcp.replace("P4 ", "C6 ")))
+        self.assertTrue(strict(dhcp + ap + "P4 [status] status=AP_DHCP_FAILED"))
+        self.assertTrue(strict(ap + "P4 M3-lab: udhcpd launch requested but not ready"))
         for token in ("CMD52 count=", "dir=read", "dir=write", "nonzero=1",
                       "ack=1", "new SDIO card", "INIT Interface", "C6 rail on"):
             with self.subTest(token=token):

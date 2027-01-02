@@ -211,7 +211,7 @@ def drive_console(cmd, wd, timeout, interactive):
         return rc, bytes(output), errors.read()
 
 
-def check_output(board, mode, log):
+def check_output(board, mode, log, *, require_dhcp=False):
     if mode == "c6":
         expected = ["network_adapter", "NG-1.0.6.0.1", C6_READY]
     elif mode == "console":
@@ -250,6 +250,12 @@ def check_output(board, mode, log):
     if mode == "hosted" and any(x in log for x in (
             "wlan0 did not appear", "network interface init failed", "Command[0x1] timed out")):
         errors.append("network initialization failed")
+    if require_dhcp:
+        for marker in ("M3-lab: SoftAP started", "M3-lab: udhcpd ready on wlan0"):
+            if not any(line.startswith("P4 " + marker) for line in log.splitlines()):
+                errors.append(marker)
+        if "AP_DHCP_FAILED" in log or "udhcpd launch requested but not ready" in log:
+            errors.append("DHCP server startup failure")
     return errors
 
 
@@ -340,7 +346,7 @@ def run(board, mode, wd, raw, args, tty=None):
         rc, data, err = capture(cmd, wd, args.timeout)
     path = args.logs / (name+".log")
     log = save(path, data)
-    missing = check_output(board, mode, log)
+    missing = check_output(board, mode, log, require_dhcp=args.require_dhcp)
     ok = rc == 0 and not missing
     if paired:
         if "wlan0 did not appear" in log or "network interface init failed" in log:
@@ -365,7 +371,11 @@ def main():
     p.add_argument("--image", type=Path, help="local merged 16 MiB P4 .bin for one board")
     p.add_argument("--c6-image", type=Path, help="local C6 merged flash image (SDIO NG)")
     p.add_argument("--c6-elf", type=Path, help="matching network_adapter.elf for a local C6 build")
+    p.add_argument("--require-dhcp", action="store_true",
+                   help="also require P4 SoftAP and DHCP server readiness in hosted mode")
     args = p.parse_args()
+    if args.require_dhcp and args.mode != "hosted":
+        p.error("--require-dhcp requires --mode hosted")
     if sys.platform != "linux" or platform.machine() != "x86_64":
         p.error("Use x86_64 Linux or x86_64 WSL2.")
     if (args.mode == "shell" or args.image) and args.board == "both":
