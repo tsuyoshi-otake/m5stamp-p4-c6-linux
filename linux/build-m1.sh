@@ -1489,6 +1489,10 @@ else
 	fi
 fi
 # Keep the stock profile unless a single scheduler experiment is requested.
+if [[ -n "${P4_KERNEL_LAB:-}" ]]; then
+	$lab_profile && $c68_profile || { echo 'P4_KERNEL_LAB requires C68 m3-lab' >&2; exit 1; }
+	python3 "$script_dir/tools/kernel-lab.py" "$kernel_config_fragment" "$P4_KERNEL_LAB"
+fi
 case "${P4_KERNEL_TRIM:-none}" in
 	none) ;;
 	bfq|kyber|both)
@@ -2796,6 +2800,9 @@ target_march=$(awk '$1 == "-march=" { print $2 }' <<<"$target_flags")
 }
 
 kernel_config="${br_output}/build/linux-custom/.config"
+if [[ -n "${P4_KERNEL_LAB:-}" ]]; then
+	python3 "$script_dir/tools/kernel-lab.py" "$kernel_config" "$P4_KERNEL_LAB" --check
+fi
 if [[ "${P4_KERNEL_TRIM:-none}" != none ]]; then
 	python3 "${script_dir}/tools/trim-schedulers.py" "$kernel_config" "$P4_KERNEL_TRIM" --check
 fi

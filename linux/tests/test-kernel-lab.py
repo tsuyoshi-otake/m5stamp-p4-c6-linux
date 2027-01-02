@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+import os
+from pathlib import Path
+import runpy
+import tempfile
+
+lab = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'tools/kernel-lab.py'))
+settings, configure = lab['settings'], lab['configure']
+
+
+def rejects(fn, *args):
+    try:
+        fn(*args)
+    except SystemExit:
+        return
+    raise AssertionError(args)
+
+
+with tempfile.TemporaryDirectory() as work:
+    path = Path(work) / 'config'
+    for group in lab['GROUPS']:
+        for variant in group:
+            path.write_text('CONFIG_SMP=y\nCONFIG_LOG_BUF_SHIFT=17\n')
+            opts = settings(variant)
+            configure(path, opts)
+            expected = path.read_bytes()
+            configure(path, opts)
+            assert path.read_bytes() == expected and 'CONFIG_SMP=y' in path.read_text()
+            configure(path, opts, True)
+            path.write_text('')
+            rejects(configure, path, opts, True)
+    for invalid in ('', 'log14,log16', 'log15,log15', 'log12', 'unknown'):
+        rejects(settings, invalid)
