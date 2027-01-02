@@ -235,7 +235,7 @@ for c in "${HOST_DIR:-/nonexistent}"/bin/*-flthdr; do
 done
 [ -n "${FLTHDR}" ] || { echo "M3-lab: flthdr not found under HOST_DIR" >&2; exit 1; }
 if [ -x "${FLTHDR}" ]; then
-	for bin in usr/sbin/dropbear usr/bin/dbclient; do
+	for bin in usr/sbin/dropbear usr/bin/dbclient usr/bin/dropbearkey usr/bin/dropbearconvert usr/bin/scp; do
 		if [ -f "${TARGET_DIR}/${bin}" ]; then
 			"${FLTHDR}" -s 262144 "${TARGET_DIR}/${bin}"
 			# Fail the build if the stack did not stick (#28, #54).
