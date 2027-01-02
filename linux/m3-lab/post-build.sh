@@ -40,6 +40,8 @@ rm -f "${TARGET_DIR}/usr/bin/getconf"
 # Replace Buildroot's default init file after all rootfs overlays.
 # The installed controller is a bFLT executable, never a shell fallback.
 test -x "${TARGET_DIR}/usr/lib/board/network-init"
+test -x "${TARGET_DIR}/usr/lib/board/s05tmpfs"
+ln -sf ../../usr/lib/board/s05tmpfs "${TARGET_DIR}/etc/init.d/S05tmpfs"
 ln -sf ../../usr/lib/board/network-init "${TARGET_DIR}/etc/init.d/S40network"
 
 for path in \
@@ -243,7 +245,7 @@ if [ -x "${FLTHDR}" ]; then
 		fi
 	done
 	for bin in usr/lib/board/network-init usr/sbin/wpa_supplicant usr/sbin/iw \
-		usr/lib/board/m5-config-menu usr/lib/board/m5-config-write \
+		usr/lib/board/m5-config-menu usr/lib/board/m5-config-write usr/lib/board/s05tmpfs \
 		usr/bin/tcpdump usr/sbin/boot-commit; do
 		if [ -f "${TARGET_DIR}/${bin}" ]; then
 			"${FLTHDR}" -s 32768 "${TARGET_DIR}/${bin}"

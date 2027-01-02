@@ -9,6 +9,7 @@ LAB_SERVICES_CFG = -D_GNU_SOURCE -std=gnu11 -Wall -Wextra -Werror -Os \
 	-ffunction-sections -fdata-sections -DM5_TAB5=0
 # Leave Zbs off for images that also boot on pre-revision-3 P4 silicon.
 M5CFG_ZBS ?= 0
+S05_ZBS ?= 0
 
 define LAB_SERVICES_BUILD_CMDS
 	set -e; for name in init inetd syslogd udhcpc udhcpd; do \
@@ -36,11 +37,13 @@ define LAB_SERVICES_BUILD_CMDS
 	$(TARGET_CC) $(TARGET_CFLAGS) $(LAB_SERVICES_CFG) $(TARGET_LDFLAGS) \
 		-Wl,--gc-sections -o $(@D)/m5-config-menu $(@D)/m5-config/config.c \
 		$(@D)/m5-config/menu*.c $(@D)/m5-config/ui*.c
+	$(TARGET_CC) $(TARGET_CFLAGS) $(LAB_SERVICES_CFG) -DS05_ZBS=$(S05_ZBS) \
+		$(TARGET_LDFLAGS) -Wl,--gc-sections -o $(@D)/s05tmpfs $(@D)/s05/*.c
 endef
 
 define LAB_SERVICES_INSTALL_TARGET_CMDS
 	set -e; for name in init inetd syslogd udhcpc udhcpd lease-apply \
-		m5-config-cli m5-config-write m5-config-menu; do \
+		m5-config-cli m5-config-write m5-config-menu s05tmpfs; do \
 		$(INSTALL) -D -m 0755 "$(@D)/$$name" "$(TARGET_DIR)/usr/lib/board/$$name"; \
 	done
 endef
