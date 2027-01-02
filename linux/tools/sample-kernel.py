@@ -41,6 +41,22 @@ def repack(image, directory, warm, duration):
     return original[:START] + data.ljust(END - START, b'\xff') + original[END:]
 
 
+def service_delta(first, last):
+    """Return interval totals and the exclusive p99 bucket bound in us."""
+    if len(first) != 19 or len(last) != 19:
+        raise ValueError('bad service record')
+    count, ns, _, *bins = [y - x for x, y in zip(first, last)]
+    if min(count, ns, *bins) < 0 or sum(bins) != count or last[2] < first[2]:
+        raise ValueError('reset or inconsistent service histogram')
+    if not count:
+        return None
+    target = (count * 99 + 99) // 100
+    for index, events in enumerate(bins):
+        target -= events
+        if target <= 0:
+            return count, ns, (1 << index) if index < 15 else None
+
+
 def summarize(rows, duration):
     before, after = rows['before'], rows['after']
     for key in ('uptime', 'wlan', 'systimer', 'ticks'):
@@ -62,6 +78,14 @@ def summarize(rows, duration):
             print('IRQ/s', round(sum(diff)/elapsed, 2))
         else:
             print('busy ticks', sum(diff[:3]+diff[5:8]), 'of', sum(diff[:8]))
+    for key in sorted(set(before) | set(after)):
+        if key.startswith('service_'):
+            delta = service_delta(before.get(key, [0] * 19), after.get(key, []))
+            if delta:
+                count, ns, upper = delta
+                bucket = f'<{upper}' if upper else '>=16384'
+                print(key, 'calls', count, 'ns', ns, 'p99_us', bucket,
+                      'max_since_boot_ns', after[key][2])
     for key in ('MemTotal', 'MemFree', 'MemAvailable', 'Slab', 'SUnreclaim',
                 'largest_free', 'used', 'system_alloc_fail', 'user_denied'):
         if key not in before or key not in after:

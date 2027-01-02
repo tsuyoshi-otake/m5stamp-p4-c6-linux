@@ -61,3 +61,15 @@ with tempfile.TemporaryDirectory() as d:
         assert 'K before ' + field in results
     (root / 'interrupts').write_text('17: 11 0 CLIC esp32p4-systimer\n')
     assert subprocess.call(['sh', '-c', script]) != 0
+
+delta = runpy.run_path(str(tools / 'sample-kernel.py'))['service_delta']
+blank = [0] * 19
+assert delta(blank, blank) is None
+assert delta(blank, [100, 90000, 1500, 98, 2] + [0] * 14) == (100, 90000, 2)
+assert delta(blank, [1, 30000000, 30000000] + [0] * 15 + [1]) == (1, 30000000, None)
+for bad in ([], [1] + [0] * 18, [0, -1] + [0] * 17):
+    try:
+        delta(blank, bad)
+    except ValueError:
+        continue
+    raise AssertionError(bad)
