@@ -105,7 +105,8 @@ def main():
         check_layout(subprocess.check_output([nm, tree / 'vmlinux'], text=True),
                      (tree / 'arch/riscv/boot/Image').stat().st_size)
     if args.check:
-        configure(args.config, dict(SMP='y', MMU='n', PRINTK='y', BINFMT_FLAT='y',
+        configure(args.config, dict(SMP='y', NR_CPUS='2', ESP32P4_IPI='y', ESP32P4_CLIC='y',
+                                    ESP32P4_SYSTIMER='y', MMU='n', PRINTK='y', BINFMT_FLAT='y',
                                     MODULES='y', STACKPROTECTOR_STRONG='y', BUG='y',
                                     FRAME_POINTER='y', PSTORE_RAM='y', ESP32P4_WDT='y'), True)
 
