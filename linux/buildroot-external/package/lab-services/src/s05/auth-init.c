@@ -222,10 +222,12 @@ static int update_credentials(FILE *in, char *pw, char *rpw, char *psk)
 	if (publish(out, tmp, CREDS, bad)) return -1;
 	boot_log("ES_CREDENTIALS NEW: %s", in ? "root account added" :
 		 wifi ? "accounts and SoftAP generated" : "accounts generated, custom Wi-Fi kept");
-	boot_log("ES_CREDENTIALS: also in credentials.txt on the USB drive and /tmp/credentials.txt (root)");
 #if M5_TAB5
+	boot_log("ES_CREDENTIALS: read /tmp/credentials.txt as root on the serial console");
 	if (write_text(P("/run/.es-creds-new"), "", 0600))
 		boot_log("ES_CREDENTIALS WARN: cannot set first boot flag");
+#else
+	boot_log("ES_CREDENTIALS: read credentials.txt on the USB drive or /tmp/credentials.txt as root");
 #endif
 	return 1;
 }

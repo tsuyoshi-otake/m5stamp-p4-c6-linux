@@ -37,6 +37,7 @@ int write_all(int fd, const void *buf, size_t n)
 
 int write_text(const char *path, const char *text, mode_t mode)
 {
+	if (test("nospace") && !strcmp(path, P("/run/.s05-marker"))) return -1;
 	int fd = open(path, O_WRONLY|O_TRUNC|O_CREAT, mode);
 	if (fd < 0) return -1;
 	int bad = write_all(fd, text, strlen(text));
@@ -206,6 +207,8 @@ def run(work, source):
             assert "commit" not in log, (fault, log)
         if fault in ("sync", "unmount", "mount", "stage", "bind", "reset", "short"):
             assert "SYNC_UMOUNT OK" not in log
+    d, log = check("nospace")
+    assert "offer" not in log and "commit" not in log and (d / "run/.boot-nosave").is_file()
     assert "commit" not in check("late")[1]
     assert "commit" not in check("classify")[1]
     d, log = check("staged")

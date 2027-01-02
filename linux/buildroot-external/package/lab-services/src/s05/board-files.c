@@ -166,6 +166,7 @@ static int read_settings(void)
 			const struct field *f = &fields[i];
 			if (contains_bit(seen,i) || (late && i < 4) || strcmp(k, f->key)) continue;
 			seen = with_bit(seen,i);
+			if (f->buf == restart) s = !strcmp(s, "yes") ? "yes" : "";
 			if (f->buf == run_mode) {
 				n = strspn(s, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-");
 				s[n] = 0;

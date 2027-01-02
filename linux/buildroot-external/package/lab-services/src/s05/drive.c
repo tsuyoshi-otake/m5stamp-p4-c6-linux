@@ -21,7 +21,7 @@
 #define PSRAM 0x499c0000
 
 static int failed, mounted;
-static char before[33];
+static char before[33], verified[33];
 
 static int regular(const char *name)
 {
@@ -53,8 +53,17 @@ void boot_fail(const char *reason)
 {
 	failed = 1;
 	boot_log("ES_BOOT_FAT NOT-SAVED: %s", reason);
-	if (record(DISABLED, reason))
-		boot_log("ES_BOOT_FAT FAIL: cannot record save prohibition");
+	if (record(DISABLED, reason) && !regular(DISABLED)) {
+		/* With no free data blocks the empty marker still blocks later writers.
+		 * If even a new inode fails, drop only the volatile working pathname. */
+		int fd = open(DISABLED, O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC, 0600);
+		if (fd >= 0) close(fd);
+		else {
+			boot_log("ES_BOOT_FAT FAIL: cannot record save prohibition");
+			if (unlink(IMAGE) && errno != ENOENT)
+				boot_log("ES_BOOT_FAT FAIL: cannot discard working image");
+		}
+	}
 }
 
 static int checksum(char *hash)
@@ -112,7 +121,7 @@ static int choose_image(void)
 		boot_log("ES_BOOT_FAT: attempting restore from PSRAM 0x499c0000");
 		if (restore()) {
 			boot_fail("PSRAM read failed");
-			return use_template();
+			return regular(DISABLED) ? use_template() : -1;
 		}
 	}
 	if (chmod(IMAGE, 0600) || !valid_size(IMAGE) ||
@@ -246,7 +255,7 @@ int open_drive(void)
 
 static int save_changed(void)
 {
-	char edited[33], saved[33], crc[32], marker[48];
+	char edited[33], crc[32], marker[48];
 	if (checksum(edited)) return -1;
 	if (!strcmp(edited, before)) return 0;
 	int rc = run_cmd(ARGS(COMMIT, IMAGE), QUIET, QUIET, INHERIT);
@@ -259,7 +268,7 @@ static int save_changed(void)
 		boot_log("ES_CREDENTIALS: staged until software reboot; lost on power off");
 		return 0;
 	}
-	if (rc || checksum(saved) || strcmp(saved, edited) || record(FLASH, saved)) return -1;
+	if (rc || checksum(verified) || strcmp(verified, edited) || record(FLASH, verified)) return -1;
 	boot_log("ES_CREDENTIALS: saved to flash");
 	return 0;
 }
@@ -283,7 +292,10 @@ int processed(void)
 	struct stat st;
 	char hash[33];
 	const char *seen = P("/run/.bootsync-seen");
-	if (mounted || checksum(hash) || record(P("/run/.boot-processed"), hash) ||
+	/* No writer can touch IMAGE between successful post-commit verification
+	 * and handoff. For all other paths, hash after unmount. */
+	if (mounted || failed || (!*verified && checksum(hash)) ||
+	    record(P("/run/.boot-processed"), *verified ? verified : hash) ||
 	    stat(IMAGE, &st) || write_text(seen, "", 0600)) return -1;
 	struct timespec times[] = {st.st_atim, st.st_mtim};
 	return utimensat(AT_FDCWD, seen, times, 0);

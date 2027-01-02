@@ -264,7 +264,8 @@ static void export_drive(void)
 
 void finish_board(int drive_ready)
 {
-	if (!entries(P("/sys/class/udc")))
+	int has_udc = entries(P("/sys/class/udc")) > 0;
+	if (!has_udc)
 		boot_log("ES_USB_GADGET SKIP: no USB device controller; use boot-edit for the drive's files");
 	else if (drive_ready && !access(P("/tmp/boot.img"), F_OK))
 		export_drive();
@@ -273,7 +274,7 @@ void finish_board(int drive_ready)
 		if (!run_cmd(ARGS(P("/usr/sbin/seedrng")), QUIET, INHERIT, INHERIT))
 			boot_log("ES_SEEDRNG OK");
 	}
-	if (!access(P("/dev/mem"), R_OK)) {
+	if (has_udc && !access(P("/dev/mem"), R_OK)) {
 		unsigned cfg = 0, sts = 0, ctl = 0, otg = 0;
 		board_reg(0x50040800, &cfg, 0);
 		board_reg(0x50040808, &sts, 0);

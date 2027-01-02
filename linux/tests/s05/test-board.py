@@ -170,7 +170,7 @@ def exercise(root):
     assert (stage / "lib/pkg/source.py").read_bytes() == b"x\n"
     assert not (stage / "nocopy.txt").exists()
     shutil.rmtree(stage)
-    config.write_bytes(b"autorun=off\nlp_core=off\ndeepsleep=yes\ndeepsleep=no\n")
+    config.write_bytes(b"autorun=off\nautorun_restart=disabled\nlp_core=off\ndeepsleep=yes\ndeepsleep=no\n")
     wake.write_bytes(b"wake_reason=reset\nbutton=1\n")
     assert "BOOT held" in check("programs")
     assert control.read_bytes().startswith(b"start") and (root / "run/.autorun-hold").exists()

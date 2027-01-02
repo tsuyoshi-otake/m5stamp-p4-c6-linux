@@ -16,7 +16,7 @@ static inline unsigned contains_bit(unsigned mask, unsigned index)
 static inline unsigned with_bit(unsigned mask, unsigned index)
 {
 #if defined(S05_ZBS) && S05_ZBS && defined(__riscv) && __riscv_xlen == 32
-	__asm__(".option push\n\t.option arch, +zbs\n\tbset %0,%1,%2\n\t.option pop"
+	__asm__(".option push\n\t.option arch, +zbs\n\tbset %0,%0,%1\n\t.option pop"
 		: "+r"(mask) : "r"(index));
 	return mask;
 #else
